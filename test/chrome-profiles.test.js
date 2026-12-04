@@ -395,7 +395,7 @@ test("the selected profile window opens before debugging is allowed", async () =
       const marker = args.find((arg) => String(arg).includes("mail.google.com"));
       pages.push({ id: "tab-selected", type: "page", url: String(marker) });
       assert.equal(args.includes("--profile-directory=Profile 2"), true);
-      assert.match(String(marker), /mail\.google\.com\/mail\/u\/0\/#inbox\?compose=new/);
+      assert.match(String(marker), /mail\.google\.com\/mail\/u\/0\/#inbox$/);
     },
     listPages: async () => {
       lists += 1;
@@ -422,7 +422,7 @@ test("after Allow the selected Gmail inbox is opened", async () => {
     readEndpoint: () => endpoint,
     spawnChrome(args) {
       const marker = args.find((arg) => String(arg).includes("mail.google.com"));
-      assert.match(String(marker), /mail\.google\.com\/mail\/u\/2\/#inbox\?compose=new/);
+      assert.match(String(marker), /mail\.google\.com\/mail\/u\/2\/#inbox$/);
     },
     listPages: async () => {
       lists += 1;

@@ -4,7 +4,7 @@ const vm = require("vm");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { applyPlaceholders, personalizeEmail, emailContentByLanguage, withoutAttachSentences, normalizeTemplateList, parseTemplateFileText } = require("../../shared/email-content");
+const { applyPlaceholders, personalizeEmail, emailContentByLanguage, withoutAttachSentences, normalizeTemplateList, parseTemplateFileText } = require("../shared/email-content");
 const {
   CampaignHub,
   CampaignRunner,
@@ -13,6 +13,7 @@ const {
   createAnalyseCampaign,
   createFollowupCampaign,
   createPeerWarmupCampaign,
+  createPeerDeleteCampaign,
   createWarmupCampaign,
   nextAccountCursor,
   activeJobProfiles,
@@ -23,18 +24,28 @@ const {
   validateCampaignInput,
   validateAnalyseInput,
   validateFollowupInput,
+  validatePeerDeleteInput,
   validateWarmupInput,
+  normalizeCampaignKind,
+  CAMPAIGN_KINDS,
   applyBetweenAccountGap,
   applyJobInterval,
   gmailGapWaitMs,
   interruptibleSleep,
+  distributeSharedContacts,
+  remainingContactsLimit,
+  remainingAccountContacts,
+  claimedContactEmails,
+  liveClaimedContactEmails,
+  withoutClaimedContacts,
+  removeContactsFromCampaign,
 } = require("../lib/campaign");
 const { mapContactRows, parseContactFile } = require("../lib/contacts");
 const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require("../lib/analyse");
 const { applyFollowupTemplate, followupSentQuery, normalizeFollowupDay } = require("../lib/followup");
 const { addConnection, nextPeer, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
-const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
+const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
 const {
   MoreLoginClient,
   mergeProfileLists,
@@ -248,6 +259,61 @@ test("placeholders and html escaping", () => {
     applyPlaceholders("Hi [Name] at [Company]", { company: "Acme" }, "Marek"),
     "Hi Marek at Acme"
   );
+  assert.equal(
+    applyPlaceholders("I live in [Country]", { company: "Acme" }, "Marek", { country: "Germany" }),
+    "I live in Germany"
+  );
+  assert.equal(
+    applyPlaceholders("Hi [Recipient].\n\nI live in [Country].\n\nBest regards,\n[Name]", { name: "Li", company: "Acme" }, "Marek", { country: "" }),
+    "Hi Li.\n\nBest regards,\nMarek"
+  );
+  assert.equal(
+    applyPlaceholders("I live in [Country].", { company: "Acme" }, "Marek", { country: "" }),
+    ""
+  );
+  const withCountry = personalizeEmail("en", contact("Li", "a@b.co", "Acme"), "Marek", {
+    useCustom: true,
+    subjects: ["Hello from [Country]"],
+    bodies: ["Hi [Recipient],\n\nI am [Name].\nI live in [Country].\n\nBest regards,\n[Name]"],
+    country: "Spain",
+  });
+  assert.equal(withCountry.subject, "Hello from Spain");
+  assert.match(withCountry.bodyText, /I live in Spain/);
+  const withoutCountry = personalizeEmail("en", contact("Li", "a@b.co", "Acme"), "Marek", {
+    useCustom: true,
+    subjects: ["Hello [Recipient]"],
+    bodies: ["Hi [Recipient],\n\nI am [Name].\nI live in [Country].\n\nBest regards,\n[Name]"],
+    country: "",
+  });
+  assert.equal(withoutCountry.subject, "Hello Li");
+  assert.match(withoutCountry.bodyText, /I am Marek/);
+  assert.equal(withoutCountry.bodyText.includes("live in"), false);
+  assert.equal(withoutCountry.bodyText.includes("[Country]"), false);
+  const builtInWithCountry = personalizeEmail("en", contact("Li", "a@b.co", "Acme"), "Marek", {
+    useCustom: false,
+    templateIndex: 0,
+    subjectIndex: 0,
+    country: "Portugal",
+  });
+  assert.match(
+    builtInWithCountry.bodyText,
+    /I hope you're doing well\. My name is Marek[\s\S]*?\.\n\nI'm based in Portugal\.\n\nI am seeking/
+  );
+  assert.match(builtInWithCountry.bodyText, /Best regards,\nMarek/);
+  const builtInWithoutCountry = personalizeEmail("en", contact("Li", "a@b.co", "Acme"), "Marek", {
+    useCustom: false,
+    templateIndex: 0,
+    subjectIndex: 0,
+    country: "",
+  });
+  assert.equal(builtInWithoutCountry.bodyText.includes("based in"), false);
+  const customKeepsOwnCountryLine = personalizeEmail("en", contact("Li", "a@b.co", "Acme"), "Marek", {
+    useCustom: true,
+    subjects: ["Hi"],
+    bodies: ["Hello.\n\nBest regards,\n[Name]"],
+    country: "Italy",
+  });
+  assert.equal(customKeepsOwnCountryLine.bodyText.includes("based in"), false);
   const safe = personalizeEmail("en", contact("<img>", "a@b.co", "Acme"), "<b>");
   assert.match(safe.bodyHtml, /Hello &lt;img&gt;/);
   assert.match(safe.bodyHtml, /&lt;b&gt;/);
@@ -337,19 +403,20 @@ test("custom subject and body templates replace the built-in message", async () 
     startDelaySeconds: 0,
     useCustomTemplates: true,
     customSubjects: ["  Hello [Company]  ", "hello [company]"],
-    customBodies: ["Body [Name]"],
+    customBodies: ["Body [Name] from [Country]"],
     contacts: [person],
-    accounts: [account("a", "Alpha", "Ada")],
+    accounts: [{ ...account("a", "Alpha", "Ada"), country: "Portugal" }],
   });
   assert.equal(campaign.useCustomTemplates, true);
   assert.deepEqual(campaign.customSubjects, ["Hello [Company]"]);
-  assert.deepEqual(campaign.customBodies, ["Body [Name]"]);
+  assert.deepEqual(campaign.customBodies, ["Body [Name] from [Country]"]);
+  assert.equal(campaign.accounts[0].country, "Portugal");
   const { runner, sent } = buildRunner();
   runner.start(campaign);
   await runner.loopPromise;
   assert.equal(sent.length, 1);
   assert.equal(sent[0].subject, "Hello Acme");
-  assert.equal(sent[0].bodyText, "Body Ada");
+  assert.equal(sent[0].bodyText, "Body Ada from Portugal");
   const warmup = createWarmupCampaign({
     email: "biz@example.com",
     company: "Acme",
@@ -632,13 +699,17 @@ test("gmail warm-up marks the sending mailbox from the spam check", async () => 
         const mailbox = String(request.mailboxEmail || "").toLowerCase();
         if (mailbox === "b@gmail.com") {
           return {
-            replied: [
+            spamCleared: [
               { fromEmail: "a@gmail.com", subject: "Hi (w-u)", folder: "spam" },
+            ],
+            replied: [
+              { fromEmail: "a@gmail.com", subject: "Hi (w-u)", folder: "inbox" },
               { fromEmail: "c@gmail.com", subject: "Also (w-u)", folder: "inbox" },
             ],
           };
         }
         return {
+          spamCleared: [],
           replied: (request.threads || []).map((thread) => ({
             fromEmail: thread.fromEmail,
             subject: thread.subject,
@@ -710,13 +781,15 @@ test("the attachment sentence can be left out of the email", () => {
 
 test("each Gmail account chooses the resume sentence", async () => {
   const { runner, sent } = buildRunner();
-  const person = contact("Ann", "ann@example.com", "Aco");
   runner.start(createCampaign({
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 0,
     includeAttach: true,
-    contacts: [person, person],
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+    ],
     accounts: [
       { ...account("a", "Alpha", "Ada"), mentionAttachment: false },
       { ...account("b", "Beta", "Bea", 1), mentionAttachment: true, cvPath: "C:\\resume.pdf" },
@@ -750,12 +823,14 @@ test("Chrome stays open when the next profile sends", async () => {
       },
     }),
   });
-  const person = contact("Ann", "ann@example.com", "Aco");
   runner.start(createCampaign({
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 0,
-    contacts: [person, person],
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+    ],
     accounts: [
       { ...account("chrome:Default", "One", "Ada"), mentionAttachment: false },
       { ...account("chrome:Profile 1", "Two", "Bea"), mentionAttachment: false },
@@ -813,12 +888,14 @@ test("a MoreLogin send leaves Chrome open", async () => {
       },
     }),
   });
-  const person = contact("Ann", "ann@example.com", "Aco");
   runner.start(createCampaign({
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 0,
-    contacts: [person, person],
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+    ],
     accounts: [
       account("2095504023381151744", "One", "Ada"),
       account("2095511977182433280", "Two", "Bea"),
@@ -842,12 +919,14 @@ test("one Chrome profile stays open while it still has emails to send", async ()
       },
     }),
   });
-  const person = contact("Ann", "ann@example.com", "Aco");
   runner.start(createCampaign({
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 0,
-    contacts: [person, person],
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+    ],
     accounts: [{ ...account("chrome:Default", "One", "Ada", 2), mentionAttachment: false }],
   }));
   await runner.loopPromise;
@@ -916,11 +995,15 @@ test("a profile in any running job is busy for the other jobs", () => {
     campaign: running,
     warmup: { status: "paused", accounts: [{ envId: "chrome:Profile 2" }] },
     "peer-warmup": { status: "done", accounts: [{ envId: "chrome:Profile 3" }] },
-  }, "campaign"), ["chrome:Profile 2"]);
+  }, "campaign"), []);
   assert.deepEqual(profilesBusyExcept({
     followup: { status: "running", accounts: [{ envId: "chrome:Profile 2" }] },
     analyse: { status: "error", accounts: [{ envId: "chrome:Profile 4" }] },
-  }, "followup"), ["chrome:Profile 4"]);
+  }, "followup"), []);
+  assert.deepEqual(profilesBusyExcept({
+    campaign: running,
+    warmup: { status: "scheduled", accounts: [{ envId: "chrome:Profile 2" }] },
+  }, "campaign"), ["chrome:Profile 2"]);
 });
 
 test("each Gmail keeps its own contact list and send time", () => {
@@ -932,10 +1015,12 @@ test("each Gmail keeps its own contact list and send time", () => {
       contactFileName: "clients.csv",
       sendAt: anchor,
       senderName: "Old",
+      country: "Germany",
     },
     {
       selected: true,
       senderName: "Ada",
+      country: "Spain",
       limit: 4,
       cvPath: "",
       cvName: "",
@@ -950,6 +1035,8 @@ test("each Gmail keeps its own contact list and send time", () => {
   assert.equal(kept.sendAt, anchor + 3600000);
   assert.equal(kept.scheduleSend, true);
   assert.equal(kept.senderName, "Ada");
+  assert.equal(kept.country, "Spain");
+  assert.equal(mergeAccountPref({ country: "Germany" }, { senderName: "Ada", limit: 1 }, 20).country, "Germany");
   assert.equal(kept.mentionAttachment, false);
   assert.equal(kept.hidden, false);
   assert.equal(mergeAccountPref({ hidden: true, senderName: "Ada" }, { senderName: "Ada", limit: 1 }, 20).hidden, true);
@@ -1039,7 +1126,7 @@ test("a Gmail with no send time sends when sending starts", async () => {
     },
   });
   store.data.contacts = [contact("Ann", "ann@example.com", "Aco"), contact("Ben", "ben@example.com", "Bco")];
-  runner.start(createCampaign({
+  const campaign = createCampaign({
     language: "en",
     intervalSeconds: 3,
     contacts: store.data.contacts,
@@ -1047,7 +1134,11 @@ test("a Gmail with no send time sends when sending starts", async () => {
       { ...account("a", "Alpha", "Ada", 1), contacts: [], sendAt: 0 },
       { ...account("b", "Beta", "Bea", 1), contacts: [contact("Cay", "cay@example.com", "Cco")], sendAt: now + 60000 },
     ],
-  }, now));
+  }, now);
+  // Shared clients past Max stay in the shared list for another job (same as Start).
+  store.data.contacts = campaign.leftoverContacts || [];
+  delete campaign.leftoverContacts;
+  runner.start(campaign);
   await runner.loopPromise;
   assert.deepEqual(sent.map((item) => `${item.fromEmail}:${item.contact.email}`), [
     "a@gmail.com:ann@example.com",
@@ -1211,8 +1302,7 @@ test("stopping during a Gmail's send time does not send", async () => {
 test("a Gmail without its own list sends the shared contacts", async () => {
   const now = Date.now() - 10000;
   const { runner, sent, store } = buildRunner();
-  store.data.contacts = [contact("Keep", "keep@example.com", "KeepCo")];
-  runner.start(createCampaign({
+  const campaign = createCampaign({
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 0,
@@ -1229,7 +1319,11 @@ test("a Gmail without its own list sends the shared contacts", async () => {
         sendAt: now + 1,
       },
     ],
-  }, now));
+  }, now);
+  // Gmail A keeps its own list. Gmail B takes one shared client (Max 1). Ben stays shared.
+  store.data.contacts = campaign.leftoverContacts || [];
+  assert.deepEqual(store.data.contacts.map((item) => item.email), ["ben@example.com"]);
+  runner.start(campaign);
   await runner.loopPromise;
   assert.deepEqual(sent.map((item) => `${item.fromEmail}:${item.contact.email}`), [
     "a@gmail.com:cay@example.com",
@@ -1529,9 +1623,12 @@ test("a profile stops at its max and leaves the remaining contacts", async () =>
     contacts: [contact("Ann", "ann@example.com", "Aco"), contact("Ben", "ben@example.com", "Bco")],
     accounts: [account("a", "Alpha", "Ada", 1)],
   });
+  store.data.contacts = campaign.leftoverContacts || [];
+  assert.deepEqual(store.data.contacts.map((item) => item.email), ["ben@example.com"]);
   runner.start(campaign);
   await runner.loopPromise;
   assert.equal(sent.length, 1);
+  assert.equal(sent[0].contact.email, "ann@example.com");
   assert.equal(runner.campaign.status, "done");
   assert.equal(store.data.contacts.length, 1);
   assert.equal(store.data.contacts[0].email, "ben@example.com");
@@ -1544,6 +1641,7 @@ test("stop during the start delay does not send", async () => {
     language: "en",
     intervalSeconds: 3,
     startDelaySeconds: 60,
+    distributeShared: false,
     contacts: [contact("Ann", "ann@example.com", "Aco")],
     accounts: [account("a", "Alpha", "Ada")],
   }, now);
@@ -1761,6 +1859,256 @@ test("two jobs of the same kind run at the same time", async () => {
   assert.equal(sent.length, 2);
 });
 
+test("a second Contacts job does not take remaining clients from a running job", async () => {
+  const store = memoryStore();
+  const contacts = [
+    contact("Ann", "ann@example.com", "Aco"),
+    contact("Ben", "ben@example.com", "Bco"),
+    contact("Cay", "cay@example.com", "Cco"),
+  ];
+  let releaseWait = () => {};
+  const waitGate = new Promise((resolve) => {
+    releaseWait = resolve;
+  });
+  const hub = new CampaignHub({
+    getMorelogin: () => ({
+      async ensureDebugPort() {
+        return "port";
+      },
+      async releaseProfile() {
+        return true;
+      },
+    }),
+    gmail: {
+      async sendGmail() {},
+    },
+    store,
+    sleep: async () => {
+      await waitGate;
+      return true;
+    },
+  });
+  const first = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts,
+    accounts: [{ ...account("chrome:A", "Alpha", "Ada", 5), email: "a@gmail.com", mentionAttachment: false }],
+  });
+  assert.equal(first.claimedShared, true);
+  store.data.contacts = first.leftoverContacts || [];
+  hub.start(first);
+  const firstRunner = hub.list("campaign").find((item) => item.isActive());
+  assert.ok(firstRunner);
+  firstRunner.persist();
+  assert.equal(first.status, "running");
+  assert.deepEqual(remainingAccountContacts(first).map((item) => item.email), [
+    "ann@example.com",
+    "ben@example.com",
+    "cay@example.com",
+  ]);
+
+  // Even if the shared list wrongly still shows the first thread's clients,
+  // the second thread must ignore them and leave the first thread running.
+  store.data.contacts = [
+    contact("Ann", "ann@example.com", "Aco"),
+    contact("Ben", "ben@example.com", "Bco"),
+    contact("Cay", "cay@example.com", "Cco"),
+    contact("Dee", "dee@example.com", "Dco"),
+  ];
+  const liveClaimed = liveClaimedContactEmails(
+    hub.list("campaign").map((item) => item.campaign).filter(Boolean)
+  );
+  assert.deepEqual([...liveClaimed].sort(), [
+    "ann@example.com",
+    "ben@example.com",
+    "cay@example.com",
+  ]);
+  const freeShared = withoutClaimedContacts(store.data.contacts, liveClaimed);
+  assert.deepEqual(freeShared.map((item) => item.email), ["dee@example.com"]);
+  const second = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts: freeShared,
+    accounts: [{ ...account("chrome:B", "Beta", "Bea", 5), email: "b@gmail.com", mentionAttachment: false }],
+  });
+  store.data.contacts = second.leftoverContacts || [];
+  hub.start(second);
+  assert.equal(hub.list("campaign").filter((item) => item.isActive()).length, 2);
+  assert.equal(first.status, "running");
+  assert.equal(remainingAccountContacts(first).length, 3);
+  assert.deepEqual(remainingAccountContacts(second).map((item) => item.email), ["dee@example.com"]);
+
+  releaseWait();
+  await Promise.all(hub.list("campaign").map((item) => item.loopPromise));
+  assert.equal(first.status, "done");
+  assert.equal(second.status, "done");
+});
+
+test("shared contacts are split so each client belongs to one Gmail", async () => {
+  const split = distributeSharedContacts(
+    [account("a", "Alpha", "Ada", 5), account("b", "Beta", "Bea", 5)],
+    [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+    ]
+  );
+  assert.equal(split.claimedShared, true);
+  assert.deepEqual(split.accounts[0].contacts.map((item) => item.email), ["ann@example.com", "cay@example.com"]);
+  assert.deepEqual(split.accounts[1].contacts.map((item) => item.email), ["ben@example.com"]);
+  assert.deepEqual(split.leftover, []);
+
+  const withOwn = distributeSharedContacts(
+    [
+      { ...account("a", "Alpha", "Ada", 5), contacts: [contact("Ann", "ann@example.com", "Aco")] },
+      account("b", "Beta", "Bea", 5),
+    ],
+    [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+    ]
+  );
+  assert.deepEqual(withOwn.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(withOwn.accounts[1].contacts.map((item) => item.email), ["ben@example.com", "cay@example.com"]);
+  assert.deepEqual(withOwn.leftover, []);
+
+  const capped = distributeSharedContacts(
+    [account("a", "Alpha", "Ada", 1), account("b", "Beta", "Bea", 1)],
+    [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+    ]
+  );
+  assert.deepEqual(capped.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(capped.accounts[1].contacts.map((item) => item.email), ["ben@example.com"]);
+  assert.deepEqual(capped.leftover.map((item) => item.email), ["cay@example.com"]);
+
+  // Max is the day's budget: already-sent clients reduce how many shared clients a Gmail claims.
+  const daily = distributeSharedContacts(
+    [
+      { ...account("a", "Alpha", "Ada", 3), email: "a@gmail.com" },
+      { ...account("b", "Beta", "Bea", 3), email: "b@gmail.com" },
+    ],
+    [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+      contact("Dee", "dee@example.com", "Dco"),
+    ],
+    { "a@gmail.com": 2, "b@gmail.com": 0 }
+  );
+  assert.deepEqual(daily.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(daily.accounts[1].contacts.map((item) => item.email), ["ben@example.com", "cay@example.com", "dee@example.com"]);
+  assert.deepEqual(daily.leftover, []);
+  assert.equal(remainingContactsLimit({ ...account("a", "Alpha", "Ada", 3), email: "a@gmail.com" }, { "a@gmail.com": 2 }), 1);
+
+  const exhausted = distributeSharedContacts(
+    [
+      { ...account("a", "Alpha", "Ada", 2), email: "a@gmail.com" },
+      { ...account("b", "Beta", "Bea", 2), email: "b@gmail.com" },
+    ],
+    [contact("Ann", "ann@example.com", "Aco"), contact("Ben", "ben@example.com", "Bco")],
+    { "a@gmail.com": 2, "b@gmail.com": 5 }
+  );
+  assert.equal(exhausted.claimedShared, false);
+  assert.deepEqual(exhausted.leftover.map((item) => item.email), ["ann@example.com", "ben@example.com"]);
+
+  const dailyCampaign = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+    ],
+    dailySent: { "a@gmail.com": 1 },
+    accounts: [
+      { ...account("chrome:A", "Alpha", "Ada", 2), email: "a@gmail.com", mentionAttachment: false },
+      { ...account("chrome:B", "Beta", "Bea", 2), email: "b@gmail.com", mentionAttachment: false },
+    ],
+  });
+  assert.equal(dailyCampaign.accounts[0].limit, 1);
+  assert.equal(dailyCampaign.accounts[1].limit, 2);
+  assert.deepEqual(dailyCampaign.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(dailyCampaign.accounts[1].contacts.map((item) => item.email), ["ben@example.com", "cay@example.com"]);
+
+  const sent = [];
+  const store = memoryStore();
+  store.data.contacts = [
+    contact("Ann", "ann@example.com", "Aco"),
+    contact("Ben", "ben@example.com", "Bco"),
+    contact("Cay", "cay@example.com", "Cco"),
+  ];
+  const hub = new CampaignHub({
+    getMorelogin: () => ({
+      async ensureDebugPort(envId) {
+        return `port-${envId}`;
+      },
+      async releaseProfile() {
+        return true;
+      },
+    }),
+    gmail: {
+      async sendGmail(request) {
+        sent.push(`${request.fromEmail}:${request.contact.email}`);
+      },
+    },
+    store,
+    sleep: async () => true,
+  });
+  const first = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts: store.data.contacts,
+    accounts: [
+      { ...account("chrome:A", "Alpha", "Ada", 5), email: "a@gmail.com", mentionAttachment: false },
+      { ...account("chrome:B", "Beta", "Bea", 5), email: "b@gmail.com", mentionAttachment: false },
+    ],
+  });
+  assert.equal(first.claimedShared, true);
+  assert.equal(first.contacts.length, 0);
+  assert.deepEqual(first.leftoverContacts, []);
+  store.data.contacts = first.leftoverContacts || [];
+  hub.start(first);
+  await Promise.all(hub.list("campaign").map((runner) => runner.loopPromise));
+  assert.deepEqual(sent.sort(), [
+    "a@gmail.com:ann@example.com",
+    "a@gmail.com:cay@example.com",
+    "b@gmail.com:ben@example.com",
+  ].sort());
+  assert.equal(new Set(sent.map((item) => item.split(":")[1])).size, 3);
+
+  const overlap = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco"),
+      contact("Ben", "ben@example.com", "Bco"),
+    ],
+    accounts: [{ ...account("chrome:A", "Alpha", "Ada", 5), email: "a@gmail.com", mentionAttachment: false }],
+  });
+  const second = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    contacts: [
+      contact("Ben", "ben@example.com", "Bco"),
+      contact("Cay", "cay@example.com", "Cco"),
+    ],
+    accounts: [{ ...account("chrome:B", "Beta", "Bea", 5), email: "b@gmail.com", mentionAttachment: false }],
+  });
+  removeContactsFromCampaign(overlap, claimedContactEmails(second));
+  assert.deepEqual(remainingAccountContacts(overlap).map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(remainingAccountContacts(second).map((item) => item.email), ["ben@example.com", "cay@example.com"]);
+});
+
 test("pause saves progress and resume continues from there", async () => {
   let calls = 0;
   const { runner, store } = buildRunner({
@@ -1793,7 +2141,8 @@ test("pause saves progress and resume continues from there", async () => {
   assert.equal(runner.campaign.status, "paused");
   assert.equal(store.data.campaign.status, "paused");
   assert.equal(store.data.campaign.sentTotal, 1);
-  assert.equal(store.data.contacts[0].email, "ben@example.com");
+  // Claimed clients stay on the job while paused; Ben is still waiting there.
+  assert.equal(remainingAccountContacts(runner.campaign)[0].email, "ben@example.com");
   runner.resume();
   await runner.loopPromise;
   assert.equal(calls, 2);
@@ -1998,20 +2347,24 @@ test("stopping a warm-up keeps the contact list", async () => {
   assert.equal(store.data.contacts[0].email, "keep@example.com");
 });
 
-test("warm-up can resume after a pause without touching the contact list", async () => {
-  let calls = 0;
+test("warm-up skips a signed-out Gmail and continues with the next selected account", async () => {
   const store = memoryStore();
   store.data.contacts = [contact("Keep", "keep@example.com", "KeepCo")];
+  const tried = [];
+  const sent = [];
+  const logs = [];
   const { runner } = buildRunner({
     store,
+    onLog: (_level, message) => logs.push(message),
     gmail: {
-      async sendGmail() {
-        calls += 1;
-        if (calls === 1) {
-          const error = new Error("Sign in");
+      async sendGmail(payload) {
+        tried.push(payload.fromEmail);
+        if (payload.fromEmail === "a@gmail.com") {
+          const error = new Error("Gmail is not signed in. Sign in inside this browser, then press Resume.");
           error.fatal = true;
           throw error;
         }
+        sent.push(payload);
       },
     },
   });
@@ -2021,17 +2374,56 @@ test("warm-up can resume after a pause without touching the contact list", async
     email: "pat@client.com",
     company: "Client Co",
     clientName: "Pat",
-    accounts: [account("a", "Alpha", "Ada", 2)],
+    accounts: [account("a", "Alpha", "Ada", 1), account("b", "Beta", "Bea", 1)],
   }));
   await runner.loopPromise;
-  assert.equal(runner.campaign.status, "error");
+  assert.deepEqual(tried, ["a@gmail.com", "b@gmail.com"]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].fromEmail, "b@gmail.com");
+  assert.equal(runner.campaign.status, "done");
+  assert.equal(runner.campaign.sentTotal, 1);
+  assert.equal(runner.campaign.accounts[0].sent, 1);
+  assert.equal(store.data.contacts[0].email, "keep@example.com");
+  assert.equal(logs.some((message) => /Skipped a@gmail.com and continued warm-up/i.test(message)), true);
+});
+
+test("warm-up can resume after a pause without touching the contact list", async () => {
+  let calls = 0;
+  const store = memoryStore();
+  store.data.contacts = [contact("Keep", "keep@example.com", "KeepCo")];
+  const { runner } = buildRunner({
+    store,
+    gmail: {
+      async sendGmail() {
+        calls += 1;
+      },
+    },
+    sleep: async (_ms, isStopped) => {
+      if (calls >= 1 && runner.campaign.status === "running") {
+        runner.pause();
+        assert.equal(isStopped(), true);
+        return false;
+      }
+      return true;
+    },
+  });
+  runner.start(createWarmupCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    email: "pat@client.com",
+    company: "Client Co",
+    clientName: "Pat",
+    accounts: [account("a", "Alpha", "Ada", 1), account("b", "Beta", "Bea", 1)],
+  }));
+  await runner.loopPromise;
+  assert.equal(runner.campaign.status, "paused");
   assert.equal(calls, 1);
   assert.equal(store.data.contacts[0].email, "keep@example.com");
   runner.resume();
   await runner.loopPromise;
   assert.equal(calls, 2);
   assert.equal(runner.campaign.status, "done");
-  assert.equal(runner.campaign.sentTotal, 1);
+  assert.equal(runner.campaign.sentTotal, 2);
   assert.equal(store.data.contacts[0].email, "keep@example.com");
 });
 
@@ -2280,6 +2672,51 @@ test("selected Gmail accounts warm each other up and keep the connection", async
   assert.equal(runner.campaign.replyTotal, 4);
   assert.equal(waits[3], 15000);
   assert.equal(runner.campaign.periods, 1);
+});
+
+test("delete emails runs as its own peer-delete job thread", async () => {
+  assert.equal(normalizeCampaignKind("peer-delete"), "peer-delete");
+  assert.ok(CAMPAIGN_KINDS.includes("peer-delete"));
+  assert.deepEqual(validatePeerDeleteInput({ accounts: [] }), ["Select at least one Gmail account."]);
+  const campaign = createPeerDeleteCampaign({
+    accounts: [
+      { envId: "chrome:A", envName: "Alpha", email: "a@gmail.com", senderName: "Ada", gmailIndex: 0 },
+      { envId: "chrome:B", envName: "Beta", email: "b@gmail.com", senderName: "Bea", gmailIndex: 0 },
+    ],
+    useCustomWarmupIndex: true,
+    warmupIndex: "hello",
+  });
+  assert.equal(campaign.kind, "peer-delete");
+  assert.equal(campaign.warmupMarker, "(hello)");
+  const view = campaignView(campaign);
+  assert.equal(view.kind, "peer-delete");
+  assert.equal(view.total, 2);
+
+  const deleted = [];
+  const hub = new CampaignHub({
+    getMorelogin: () => ({
+      async ensureDebugPort(envId) {
+        return `port-${envId}`;
+      },
+      async releaseProfile() {
+        return true;
+      },
+    }),
+    gmail: {
+      async deleteWarmupThreads(request) {
+        deleted.push(request.mailboxEmail);
+        return { deleted: [{ subject: "x", email: "y" }], skipped: [], found: 1 };
+      },
+    },
+    store: memoryStore(),
+    sleep: async () => true,
+  });
+  const started = hub.start(campaign);
+  assert.equal(started.status, "running");
+  await Promise.all(hub.list("peer-delete").map((runner) => runner.loopPromise));
+  assert.deepEqual(deleted.sort(), ["a@gmail.com", "b@gmail.com"]);
+  assert.equal(hub.view("peer-delete").status, "done");
+  assert.equal(hub.view("peer-delete").sentTotal, 2);
 });
 
 test("a custom warm-up index replaces (w-u) on the subject and the reply search", async () => {
@@ -2665,7 +3102,7 @@ test("a gmail warm-up error continues with the next Gmail", async () => {
 
 test("warm-up screen exposes the business inbox fields", () => {
   const html = fs.readFileSync(path.join(root, "desktop", "renderer", "index.html"), "utf8");
-  for (const id of ["warmup-email", "warmup-company", "warmup-client", "warmup-interval", "warmup-start", "warmup-list", "warmup-add", "warmup-cancel", "warmup-empty", "tab-warmup", "tab-peer", "tab-followup", "tab-contacts", "pane-warmup", "pane-peer", "pane-followup", "pane-contacts", "peer-interval", "peer-periods", "use-custom-warmup-index", "warmup-index", "custom-warmup-index-editor", "custom-reply-input", "custom-reply-add", "custom-reply-import", "custom-reply-sample", "custom-reply-list", "custom-reply-editor", "use-custom-replies", "use-custom-templates-warmup", "use-custom-templates-peer", "use-custom-followups", "custom-followup-editor", "custom-followup-input", "custom-followup-add", "custom-followup-import", "custom-followup-sample", "custom-followup-list", "followup-date", "followup-body", "followup-interval", "followup-start", "tab-analyse", "pane-analyse", "analyse-from", "analyse-to", "analyse-limit", "analyse-start", "analyse-modal", "analyse-modal-close", "status-pick", "mention-attachment", "use-custom-templates", "custom-template-editor", "custom-subject-input", "custom-subject-add", "custom-subject-import", "custom-subject-list", "custom-body-input", "custom-body-add", "custom-body-import", "custom-template-sample", "custom-body-list", "warmup-mention-attachment", "peer-warmup-start", "peer-clear-connections", "peer-show-connections", "connections-modal", "connections-close", "connections-table", "between-accounts"]) {
+  for (const id of ["warmup-email", "warmup-company", "warmup-client", "warmup-interval", "warmup-start", "warmup-list", "warmup-add", "warmup-cancel", "warmup-empty", "tab-warmup", "tab-peer", "tab-followup", "tab-contacts", "pane-warmup", "pane-peer", "pane-followup", "pane-contacts", "peer-interval", "peer-periods", "use-custom-warmup-index", "warmup-index", "custom-warmup-index-editor", "custom-reply-input", "custom-reply-add", "custom-reply-import", "custom-reply-sample", "custom-reply-list", "custom-reply-editor", "use-custom-replies", "use-custom-templates-warmup", "use-custom-templates-peer", "use-custom-followups", "custom-followup-editor", "custom-followup-input", "custom-followup-add", "custom-followup-import", "custom-followup-sample", "custom-followup-list", "followup-from", "followup-to", "followup-clear-dates", "followup-body", "followup-interval", "followup-start", "tab-analyse", "pane-analyse", "analyse-from", "analyse-to", "analyse-limit", "analyse-start", "analyse-modal", "analyse-modal-close", "status-pick", "mention-attachment", "use-custom-templates", "custom-template-editor", "custom-subject-input", "custom-subject-add", "custom-subject-import", "custom-subject-list", "custom-body-input", "custom-body-add", "custom-body-import", "custom-template-sample", "custom-body-list", "warmup-mention-attachment", "peer-warmup-start", "peer-delete-emails", "peer-clear-connections", "peer-show-connections", "connections-modal", "connections-close", "connections-table", "between-accounts"]) {
     assert.equal(html.includes(`id="${id}"`), true, id);
   }
   for (const id of ["schedule-anchor", "schedule-gap", "apply-schedule", "status-mode-file", "status-pick-file", "status-file-name", "settings-open", "settings-modal", "status-url", "status-load", "status-cancel"]) {
@@ -2687,7 +3124,9 @@ test("warm-up screen exposes the business inbox fields", () => {
   assert.equal(peerPane.includes("peer-connections"), true);
   assert.equal(peerPane.includes("warmup-email"), false);
   assert.equal(followupPane.includes("followup-body"), true);
-  assert.equal(followupPane.includes('id="followup-date"'), true);
+  assert.equal(followupPane.includes('id="followup-from"'), true);
+  assert.equal(followupPane.includes('id="followup-to"'), true);
+  assert.equal(followupPane.includes('id="followup-clear-dates"'), true);
   assert.equal(followupPane.includes("mention-attachment"), false);
   assert.equal(followupPane.includes("use-custom-templates"), false);
   assert.equal(followupPane.includes("warmup-email"), false);
@@ -2698,7 +3137,8 @@ test("warm-up screen exposes the business inbox fields", () => {
   assert.equal(renderer.includes("progress-interval-input"), true);
   assert.equal(renderer.includes("Seconds between Gmail accounts"), true);
   assert.equal(renderer.includes("use-send-time"), true);
-  assert.equal(renderer.includes('getElementById("followup-date")'), true);
+  assert.equal(renderer.includes('getElementById("followup-from")'), true);
+  assert.equal(renderer.includes("followup-clear-dates"), true);
   assert.equal(renderer.includes("followup-date-line"), true);
   assert.equal(renderer.includes("Today sent :"), true);
   assert.equal(renderer.includes("total sent"), true);
@@ -2717,6 +3157,8 @@ test("follow-up templates replace {sender} and search sent mail by day", () => {
   assert.equal(normalizeFollowupDay("2026-11-10"), "2026-11-10");
   assert.equal(normalizeFollowupDay("2026-13-40"), "");
   assert.equal(followupSentQuery("2026-11-10"), "in:sent after:2026/11/10 before:2026/11/11");
+  assert.equal(followupSentQuery("2026-11-10", "2026-11-12"), "in:sent after:2026/11/10 before:2026/11/13");
+  assert.equal(followupSentQuery("2026-11-12", "2026-11-10"), "");
   assert.equal(
     applyFollowupTemplate("Thanks again.\n\nBest,\n{sender}", "Ada Lovelace"),
     "Thanks again.\n\nBest,\nAda"
@@ -2743,6 +3185,12 @@ test("follow-up templates replace {sender} and search sent mail by day", () => {
   assert.equal(saved.body, "Ping {sender}");
   assert.equal(saved.intervalSeconds, 45);
   assert.equal(saved.date, "2026-11-10");
+  assert.equal(saved.from, "2026-11-10");
+  assert.equal(saved.to, "");
+  const ranged = followupRecord({ body: "Ping {sender}", intervalSeconds: 45, from: "2026-11-01", to: "2026-11-08" });
+  assert.equal(ranged.from, "2026-11-01");
+  assert.equal(ranged.to, "2026-11-08");
+  assert.equal(ranged.date, "2026-11-01");
   const selection = selectionRecord({ selected: true, selectedByTab: { followup: false } }, {});
   assert.equal(selection.followup, false);
   assert.equal(selection.warmup, true);
@@ -2766,6 +3214,29 @@ test("follow-up templates replace {sender} and search sent mail by day", () => {
   });
   assert.equal(campaign.accounts[0].followupDate, "2026-11-09");
   assert.equal(campaign.accounts[1].followupDate, "2026-11-10");
+  assert.equal(campaign.accounts[1].followupTo, "2026-11-10");
+  const period = createFollowupCampaign({
+    accounts: [
+      { envId: "a", envName: "Alpha", senderName: "Ada", email: "a@gmail.com", followupFrom: "2026-11-01", followupTo: "2026-11-03", limit: 1 },
+      { envId: "b", envName: "Beta", senderName: "Bea", email: "b@gmail.com", limit: 1 },
+    ],
+    from: "2026-11-10",
+    to: "2026-11-12",
+    body: "Hello {sender}",
+    intervalSeconds: 30,
+  });
+  assert.equal(period.accounts[0].followupFrom, "2026-11-01");
+  assert.equal(period.accounts[0].followupTo, "2026-11-03");
+  assert.equal(period.accounts[1].followupFrom, "2026-11-10");
+  assert.equal(period.accounts[1].followupTo, "2026-11-12");
+  assert.equal(followupSentQuery(period.accounts[1].followupFrom, period.accounts[1].followupTo), "in:sent after:2026/11/10 before:2026/11/13");
+  assert.deepEqual(validateFollowupInput({
+    accounts: [{ email: "a@gmail.com", senderName: "Ada", limit: 3, envName: "Alpha" }],
+    from: "2026-11-12",
+    to: "2026-11-10",
+    body: "Hello",
+    intervalSeconds: 30,
+  }).join(" "), "The end date must be on or after the start date.");
 });
 
 test("each job keeps its own max and gmail warm-up does not use it", async () => {
@@ -3077,6 +3548,10 @@ test("follow-up replies only to one-message sent threads", async () => {
   assert.equal(openedHash, "#search/in%3Asent+after%3A2026%2F11%2F10+before%3A2026%2F11%2F11/threadabc123");
   assert.equal(hash, openedHash);
   assert.equal(vm.runInNewContext(`(${openFollowupThreadHashInPage.toString()})(":1v")`, { location }), "");
+  hash = "#inbox";
+  const inboxHash = vm.runInNewContext(`(${openFollowupThreadHashInPage.toString()})("threadabc123", "inbox")`, { location });
+  assert.equal(inboxHash, "#inbox/threadabc123");
+  assert.equal(hash, inboxHash);
   const mine = vm.runInNewContext(`(${openedMessagesFromMailboxInPage.toString()})("me@gmail.com")`, {
     document: {
       querySelectorAll(selector) {
@@ -3979,7 +4454,8 @@ test("a warm-up reply lists only received one-message threads marked (w-u)", () 
     },
   };
   assert.equal(warmupSearchToken("(w-u)"), "w-u");
-  assert.equal(warmupSearchQuery("inbox", "(w-u)"), 'in:anywhere "w-u"');
+  assert.equal(warmupSearchQuery("inbox", "(w-u)"), 'in:inbox "w-u"');
+  assert.equal(warmupSearchQuery("anywhere", "(w-u)"), 'in:anywhere "w-u"');
   const rows = vm.runInNewContext(`(${warmupThreadListInPage.toString()})("w-u", "me@gmail.com")`, { document });
   assert.equal(rows.length, 4);
   assert.equal(String(rows[0].email), "a@gmail.com");
@@ -3990,6 +4466,60 @@ test("a warm-up reply lists only received one-message threads marked (w-u)", () 
   assert.equal(String(rows[1].email), "d@gmail.com");
   assert.equal(String(rows[2].email), "e@gmail.com");
   assert.equal(String(rows[3].email), "f@gmail.com");
+  const finished = mailRow("Looking to Join Metaroom (w-u)", "b@gmail.com", 2, false);
+  const finishedSent = mailRow("Looking to Join Metaroom (w-u)", "c@gmail.com", 2, true);
+  const deleteDocument = {
+    querySelectorAll(selector) {
+      return selector === "tr.zA" ? [received, sent, conversation, finished, finishedSent, other] : [];
+    },
+  };
+  const completed = vm.runInNewContext(
+    `(${warmupThreadListInPage.toString()})("w-u", "me@gmail.com", { messageCount: 2, includeSent: true })`,
+    { document: deleteDocument }
+  );
+  assert.equal(completed.length, 2);
+  assert.equal(String(completed[0].email), "b@gmail.com");
+  assert.equal(Number(completed[0].count), 2);
+  assert.equal(String(completed[1].email), "c@gmail.com");
+  assert.equal(Number(completed[1].count), 2);
+  // Delete uses minCount so 3-message finished threads are included too.
+  const finishedPlus = vm.runInNewContext(
+    `(${warmupThreadListInPage.toString()})("w-u", "me@gmail.com", { messageCount: 2, minCount: true, includeSent: true })`,
+    { document: deleteDocument }
+  );
+  assert.equal(finishedPlus.length, 3);
+  assert.equal(String(finishedPlus[0].email), "b@gmail.com");
+  assert.equal(Number(finishedPlus[0].count), 3);
+  assert.equal(String(finishedPlus[1].email), "b@gmail.com");
+  assert.equal(Number(finishedPlus[1].count), 2);
+  assert.equal(String(finishedPlus[2].email), "c@gmail.com");
+  assert.equal(Number(finishedPlus[2].count), 2);
+  const ariaOnly = {
+    ...mailRow("Aria count (w-u)", "aria@gmail.com", 1, false),
+    getAttribute(name) {
+      if (name === "aria-label") return "Aria, Aria count (w-u), 2 messages";
+      if (name === "data-legacy-thread-id") return "aria-thread";
+      return "";
+    },
+  };
+  const ariaDoc = {
+    querySelectorAll(selector) {
+      return selector === "tr.zA" ? [ariaOnly] : [];
+    },
+  };
+  const ariaRows = vm.runInNewContext(
+    `(${warmupThreadListInPage.toString()})("w-u", "", { messageCount: 2, minCount: true, includeSent: true })`,
+    { document: ariaDoc }
+  );
+  assert.equal(ariaRows.length, 1);
+  assert.equal(Number(ariaRows[0].count), 2);
+  const anyCountRows = vm.runInNewContext(
+    `(${warmupThreadListInPage.toString()})("w-u", "me@gmail.com", { anyCount: true, includeSent: true })`,
+    { document: deleteDocument }
+  );
+  assert.ok(anyCountRows.some((row) => Number(row.count) === 1));
+  assert.ok(anyCountRows.some((row) => Number(row.count) === 3));
+  assert.equal(gmailSearchUrl(0, 'in:inbox "w-u"'), "https://mail.google.com/mail/u/0/#search/in%3Ainbox+%22w-u%22");
   assert.equal(gmailSearchUrl(0, 'in:anywhere "w-u"'), "https://mail.google.com/mail/u/0/#search/in%3Aanywhere+%22w-u%22");
   const anywhereScope = vm.runInNewContext(`(${searchScopeReadyInPage.toString()})("w-u", "anywhere")`, {
     document: {
@@ -4000,7 +4530,7 @@ test("a warm-up reply lists only received one-message threads marked (w-u)", () 
     location: { hash: "#search/in:anywhere+w-u" },
   });
   assert.equal(anywhereScope, true);
-  const inboxScope = vm.runInNewContext(`(${searchScopeReadyInPage.toString()})("w-u", "anywhere")`, {
+  const inboxMismatch = vm.runInNewContext(`(${searchScopeReadyInPage.toString()})("w-u", "anywhere")`, {
     document: {
       querySelector() {
         return { value: "in:inbox w-u" };
@@ -4008,7 +4538,251 @@ test("a warm-up reply lists only received one-message threads marked (w-u)", () 
     },
     location: { hash: "#search/in:inbox+w-u" },
   });
-  assert.equal(inboxScope, false);
+  assert.equal(inboxMismatch, false);
+  const inboxScope = vm.runInNewContext(`(${searchScopeReadyInPage.toString()})("w-u", "inbox")`, {
+    document: {
+      querySelector() {
+        return { value: 'in:inbox "w-u"' };
+      },
+    },
+    location: { hash: "#search/in:inbox+%22w-u%22" },
+  });
+  assert.equal(inboxScope, true);
+});
+
+test("delete warm-up emails targets the Delete toolbar button", () => {
+  function button(aria, rect, toolbar, act) {
+    return {
+      nodeType: 1,
+      aria,
+      tooltip: aria,
+      text: aria,
+      act: act || "",
+      rect,
+      toolbar: Boolean(toolbar),
+      getAttribute(name) {
+        if (name === "aria-label") return this.aria;
+        if (name === "data-tooltip") return this.tooltip;
+        if (name === "title") return "";
+        if (name === "act") return this.act;
+        return "";
+      },
+      closest(selector) {
+        if (!this.toolbar) return null;
+        if (selector === '[gh="mtb"]' || selector === '[role="toolbar"]') return this;
+        return null;
+      },
+      getBoundingClientRect() {
+        return this.rect;
+      },
+      scrollIntoView() {},
+      get innerText() { return this.text; },
+      get textContent() { return this.text; },
+    };
+  }
+  // Prefer the top conversation toolbar trash icon (act=10) over a lower Delete control.
+  const toolbarDelete = button("Delete", { left: 120, top: 12, width: 40, height: 24 }, true, "10");
+  const lowerDelete = button("Delete", { left: 40, top: 400, width: 40, height: 24 }, false, "");
+  const forever = button("Delete forever", { left: 10, top: 10, width: 80, height: 24 }, true, "");
+  const toolbarRoot = {
+    querySelectorAll() {
+      return [forever, toolbarDelete];
+    },
+  };
+  const document = {
+    body: {
+      querySelectorAll() {
+        return [forever, lowerDelete, toolbarDelete];
+      },
+    },
+    querySelectorAll(selector) {
+      if (selector === '[gh="mtb"]' || selector === '[role="toolbar"]') return [toolbarRoot];
+      return [forever, lowerDelete, toolbarDelete];
+    },
+  };
+  const point = vm.runInNewContext(`(${deleteThreadPointInPage.toString()})()`, {
+    document,
+    window: {
+      getComputedStyle() {
+        return { visibility: "visible", display: "block" };
+      },
+    },
+  });
+  assert.equal(Number(point.x), 140);
+  assert.equal(Number(point.y), 24);
+
+  function MouseEvent(type, init) {
+    this.type = type;
+    Object.assign(this, init || {});
+  }
+  function PointerEvent(type, init) {
+    this.type = type;
+    Object.assign(this, init || {});
+  }
+  const liveDelete = button("Delete", { left: 120, top: 12, width: 40, height: 24 }, true, "10");
+  const liveEvents = [];
+  liveDelete.dispatchEvent = (event) => {
+    liveEvents.push(String(event && event.type || ""));
+    return true;
+  };
+  const liveRoot = {
+    querySelectorAll() {
+      return [forever, liveDelete];
+    },
+  };
+  const liveDocument = {
+    body: {
+      querySelectorAll() {
+        return [forever, lowerDelete, liveDelete];
+      },
+    },
+    elementFromPoint() {
+      return liveDelete;
+    },
+    querySelectorAll(selector) {
+      if (selector === '[gh="mtb"]' || selector === '[role="toolbar"]') return [liveRoot];
+      return [forever, lowerDelete, liveDelete];
+    },
+  };
+  const liveClick = vm.runInNewContext(`(${clickDeleteToolbarButtonInPage.toString()})()`, {
+    document: liveDocument,
+    window: {
+      getComputedStyle() {
+        return { visibility: "visible", display: "block" };
+      },
+      MouseEvent,
+      PointerEvent,
+    },
+    MouseEvent,
+    PointerEvent,
+  });
+  assert.equal(Boolean(liveClick && liveClick.ok), true);
+  assert.equal(Number(liveClick.x), 140);
+  assert.equal(Number(liveClick.y), 24);
+  assert.ok(liveEvents.includes("mousedown") || liveEvents.includes("pointerdown"));
+  assert.ok(liveEvents.includes("click"));
+});
+
+test("delete warm-up emails clicks the list checkbox, not the subject", () => {
+  const checkbox = {
+    getBoundingClientRect() {
+      return { left: 20, top: 100, width: 20, height: 20 };
+    },
+  };
+  const subject = {
+    getBoundingClientRect() {
+      return { left: 200, top: 100, width: 120, height: 20 };
+    },
+  };
+  const row = {
+    querySelector(selector) {
+      if (selector === '[role="checkbox"]') return checkbox;
+      if (selector === ".bog" || selector === ".bqe" || selector === ".y6") return subject;
+      if (selector === "[data-legacy-thread-id], [data-thread-id]") return null;
+      if (selector === "[email]" || selector === "[data-hovercard-id]") {
+        return { getAttribute: () => "ann@example.com" };
+      }
+      if (selector === ".yW") return { textContent: "Ann" };
+      return null;
+    },
+    getAttribute(name) {
+      if (name === "data-legacy-thread-id") return "thread-1";
+      return "";
+    },
+    scrollIntoView() {},
+    getBoundingClientRect() {
+      return { left: 10, top: 90, width: 400, height: 40 };
+    },
+  };
+  const document = {
+    querySelectorAll(selector) {
+      if (selector === "tr.zA") return [row];
+      return [];
+    },
+  };
+  const point = vm.runInNewContext(
+    `(${warmupRowCheckboxPointInPage.toString()})("thread-1", "ann@example.com", "Hello", "Ann")`,
+    { document, window: {} }
+  );
+  assert.equal(Number(point.x), 30);
+  assert.equal(Number(point.y), 110);
+});
+
+test("extra Gmail mailbox tabs are closed while one operating tab is kept", async () => {
+  function fakePage(id, url) {
+    return {
+      _closed: false,
+      target() {
+        return { _targetId: id, url: () => url };
+      },
+      url() {
+        return url;
+      },
+      async close() {
+        this._closed = true;
+      },
+    };
+  }
+  const keep = fakePage("keep", "https://mail.google.com/mail/u/0/#inbox");
+  const otherMailbox = fakePage("other", "https://mail.google.com/mail/u/1/#inbox");
+  const docs = fakePage("docs", "https://docs.google.com/");
+  const realBrowser = {
+    async pages() {
+      return [keep, otherMailbox, docs];
+    },
+  };
+  const scoped = {
+    preservePage: true,
+    realBrowser,
+    async pages() {
+      return [keep];
+    },
+  };
+  await closeExtraGmailPages(scoped, keep);
+  assert.equal(keep._closed, false);
+  assert.equal(otherMailbox._closed, true);
+  assert.equal(docs._closed, false);
+});
+
+test("another Chrome profile tab stays open while a leftover mailbox tab closes", async () => {
+  function fakePage(id, url) {
+    return {
+      _closed: false,
+      target() {
+        return { _targetId: id, url: () => url };
+      },
+      url() {
+        return url;
+      },
+      async close() {
+        this._closed = true;
+      },
+    };
+  }
+  const keep = fakePage("keep", "https://mail.google.com/mail/u/0/#inbox");
+  const otherProfile = fakePage("profile-b", "https://mail.google.com/mail/u/0/#inbox");
+  const leftover = fakePage("leftover", "https://mail.google.com/mail/u/1/#inbox");
+  const realBrowser = {
+    async pages() {
+      return [keep, otherProfile, leftover];
+    },
+  };
+  const scoped = {
+    preservePage: true,
+    realBrowser,
+    async pages() {
+      return [keep];
+    },
+  };
+  setProtectedTargetLookup(() => ["keep", "profile-b"]);
+  try {
+    await closeExtraGmailPages(scoped, keep);
+  } finally {
+    setProtectedTargetLookup(() => []);
+  }
+  assert.equal(keep._closed, false);
+  assert.equal(otherProfile._closed, false);
+  assert.equal(leftover._closed, true);
 });
 
 test("a warm-up reply counts one visible message when a hidden copy is in the page", () => {

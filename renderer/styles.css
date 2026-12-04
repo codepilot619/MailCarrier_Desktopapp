@@ -229,6 +229,7 @@ textarea {
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .template-add input {
@@ -277,6 +278,14 @@ textarea {
   gap: 8px;
   align-items: center;
   padding: 4px 8px;
+}
+
+.template-item-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .template-item + .template-item { border-top: 1px solid var(--line); }
@@ -921,6 +930,25 @@ th { background: var(--soft); }
 
 .profile-text { flex: 1; min-width: 0; }
 
+.profile-followup-dates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.profile-followup-dates[hidden] { display: none; }
+
+.profile-followup-dates input[type="date"] {
+  width: auto;
+  min-width: 128px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
 .profile-serial { font-weight: 400; }
 
 .profile-meta {
@@ -1102,11 +1130,14 @@ th { background: var(--soft); }
 }
 
 .account-tools .sender,
+.account-tools .country,
 .account-tools .limit {
   padding: 2px 6px;
 }
 
 .account-tools .sender { width: 108px; }
+
+.account-tools .country { width: 108px; }
 
 .account-tools .limit { width: 52px; }
 
@@ -1167,6 +1198,10 @@ th { background: var(--soft); }
 }
 
 .gmail-row .followup-date-line { font-size: 12px; margin-top: 0; }
+
+.gmail-row .followup-date-line input[type="date"] { min-width: 132px; }
+
+.followup-date-sep { color: var(--muted); font-weight: 650; }
 
 .cv-alert {
   flex: 1 0 100%;

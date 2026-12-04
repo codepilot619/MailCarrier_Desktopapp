@@ -36,6 +36,8 @@ const state = {
     body: "Hi,\n\nJust following up on my previous email.\n\nBest regards,\n{sender}",
     intervalSeconds: 600,
     date: "",
+    from: "",
+    to: "",
   },
   analysis: {
     from: "",
@@ -72,6 +74,15 @@ function tabKind(tab = state.tab) {
   if (tab === "followup") return "followup";
   if (tab === "analyse") return "analyse";
   return "campaign";
+}
+
+function tabJobKinds(tab = state.tab) {
+  if (tab === "peer") return ["peer-warmup", "peer-delete"];
+  return [tabKind(tab)];
+}
+
+function jobsForTab(tab = state.tab) {
+  return tabJobKinds(tab).flatMap((kind) => jobsOfKind(kind));
 }
 
 function pickPrimary(list) {
@@ -120,11 +131,11 @@ function rememberCampaigns(campaigns, campaign, kind) {
 }
 
 function campaignForTab(tab = state.tab) {
-  return pickPrimary(jobsOfKind(tabKind(tab)));
+  return pickPrimary(jobsForTab(tab));
 }
 
 function controlJob(action) {
-  const jobs = jobsOfKind(tabKind());
+  const jobs = jobsForTab();
   if (action === "pause") return jobs.filter((campaign) => isActiveStatus(campaign.status)).slice(-1)[0] || null;
   if (action === "resume") return jobs.filter((campaign) => isPausedStatus(campaign.status)).slice(-1)[0] || null;
   return jobs.filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status)).slice(-1)[0] || null;
@@ -273,37 +284,56 @@ function shouldAutoResume(campaign) {
 function campaignStatusLine(campaign) {
   if (!campaign) return null;
   const warmup = campaign.kind === "warmup" || campaign.kind === "peer-warmup";
+  const peerDelete = campaign.kind === "peer-delete";
   const followup = campaign.kind === "followup";
   const analyse = campaign.kind === "analyse";
   const peer = campaign.kind === "peer-warmup";
-  const sent = peer
-    ? `${campaign.sentTotal || 0} warm-up emails sent, ${campaign.replyTotal || 0} replies`
-    : followup
-      ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
-      : analyse
-        ? `${campaign.sentTotal || 0} sent emails opened, ${campaign.foundTotal || 0} delivery reports`
-        : warmup
-          ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
-          : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
+  const sent = peerDelete
+    ? `${campaign.sentTotal || 0} warm-up conversations deleted`
+    : peer
+      ? `${campaign.sentTotal || 0} warm-up emails sent, ${campaign.replyTotal || 0} replies`
+      : followup
+        ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
+        : analyse
+          ? `${campaign.sentTotal || 0} sent emails opened, ${campaign.foundTotal || 0} delivery reports`
+          : warmup
+            ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
+            : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
   if (campaign.status === "scheduled") return { message: "Sending is scheduled.", type: "success" };
   if (campaign.status === "running" && campaign.phase === "waiting" && campaign.waitUntil) {
     return { message: `Next email ${new Date(campaign.waitUntil).toLocaleString()}.`, type: "success" };
   }
   if (campaign.status === "running") {
     return {
-      message: analyse ? "Analysing sent mail." : followup ? "Following up." : warmup ? "Warming up." : "Sending.",
+      message: peerDelete
+        ? "Deleting warm-up emails."
+        : analyse
+          ? "Analysing sent mail."
+          : followup
+            ? "Following up."
+            : warmup
+              ? "Warming up."
+              : "Sending.",
       type: "success",
     };
   }
   if (campaign.status === "paused") {
     return {
-      message: analyse ? `Analyse paused. ${sent}.` : followup ? `Follow-up paused. ${sent}.` : warmup ? `Warm-up paused. ${sent}.` : `Sending paused. ${sent}.`,
+      message: peerDelete
+        ? `Delete paused. ${sent}.`
+        : analyse
+          ? `Analyse paused. ${sent}.`
+          : followup
+            ? `Follow-up paused. ${sent}.`
+            : warmup
+              ? `Warm-up paused. ${sent}.`
+              : `Sending paused. ${sent}.`,
       type: "success",
     };
   }
   if (campaign.status === "error") {
     return {
-      message: campaign.lastError || (analyse ? "Analyse paused." : followup ? "Follow-up paused." : warmup ? "Warm-up paused." : "Sending paused."),
+      message: campaign.lastError || (peerDelete ? "Delete paused." : analyse ? "Analyse paused." : followup ? "Follow-up paused." : warmup ? "Warm-up paused." : "Sending paused."),
       type: "error",
     };
   }
@@ -502,6 +532,7 @@ function bindStaticEvents() {
   document.getElementById("start").addEventListener("click", startCampaign);
   document.getElementById("warmup-start").addEventListener("click", startWarmup);
   document.getElementById("peer-warmup-start").addEventListener("click", startPeerWarmup);
+  document.getElementById("peer-delete-emails").addEventListener("click", deleteWarmupEmails);
   document.getElementById("followup-start").addEventListener("click", startFollowup);
   document.getElementById("followup-sequence").addEventListener("click", startDueFollowups);
   document.getElementById("warmup-plan-apply").addEventListener("click", applyWarmupPlan);
@@ -542,6 +573,12 @@ function bindStaticEvents() {
   document.getElementById("custom-body-add").addEventListener("click", () => addCustomTemplate("body"));
   document.getElementById("custom-reply-add").addEventListener("click", addCustomReply);
   document.getElementById("custom-followup-add").addEventListener("click", addCustomFollowup);
+  document.getElementById("custom-subject-cancel").addEventListener("click", () => cancelTemplateEdit("subject"));
+  document.getElementById("custom-body-cancel").addEventListener("click", () => cancelTemplateEdit("body"));
+  document.getElementById("custom-followup-cancel").addEventListener("click", () => cancelTemplateEdit("followup"));
+  document.getElementById("custom-subject-clear").addEventListener("click", () => clearCustomTemplates("subject"));
+  document.getElementById("custom-body-clear").addEventListener("click", () => clearCustomTemplates("body"));
+  document.getElementById("custom-followup-clear").addEventListener("click", () => clearCustomTemplates("followup"));
   document.getElementById("custom-subject-import").addEventListener("click", () => importTemplateFile("subject"));
   document.getElementById("custom-body-import").addEventListener("click", () => importTemplateFile("body"));
   document.getElementById("custom-reply-import").addEventListener("click", () => importTemplateFile("reply"));
@@ -550,14 +587,35 @@ function bindStaticEvents() {
   document.getElementById("custom-reply-sample").addEventListener("click", () => downloadTemplateSamples("reply"));
   document.getElementById("custom-followup-sample").addEventListener("click", () => downloadTemplateSamples("followup"));
   document.getElementById("custom-subject-input").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelTemplateEdit("subject");
+      return;
+    }
     if (event.key !== "Enter") return;
     event.preventDefault();
     addCustomTemplate("subject");
   });
+  document.getElementById("custom-body-input").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    cancelTemplateEdit("body");
+  });
+  document.getElementById("custom-followup-input").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    cancelTemplateEdit("followup");
+  });
   document.getElementById("custom-template-editor").addEventListener("click", (event) => {
     const control = event.target.closest("[data-template-kind]");
     if (!control) return;
-    removeCustomTemplate(control.dataset.templateKind, Number(control.dataset.templateIndex));
+    const kind = control.dataset.templateKind;
+    const index = Number(control.dataset.templateIndex);
+    if (control.dataset.templateAction === "edit") {
+      beginTemplateEdit(kind, index);
+      return;
+    }
+    removeCustomTemplate(kind, index);
   });
   bindTemplateBrowsers();
   document.getElementById("custom-reply-list").addEventListener("click", (event) => {
@@ -568,7 +626,12 @@ function bindStaticEvents() {
   document.getElementById("custom-followup-list").addEventListener("click", (event) => {
     const control = event.target.closest("[data-followup-index]");
     if (!control) return;
-    removeCustomFollowup(Number(control.dataset.followupIndex));
+    const index = Number(control.dataset.followupIndex);
+    if (control.dataset.followupAction === "edit") {
+      beginTemplateEdit("followup", index);
+      return;
+    }
+    removeCustomFollowup(index);
   });
   ["api-base", "api-token"].forEach((id) => {
     document.getElementById(id).addEventListener("change", saveSettingsFromForm);
@@ -596,9 +659,12 @@ function bindStaticEvents() {
   const followupBody = document.getElementById("followup-body");
   followupBody.addEventListener("input", refreshStartButton);
   followupBody.addEventListener("change", saveFollowupFromForm);
-  const followupDate = document.getElementById("followup-date");
-  followupDate.addEventListener("input", refreshStartButton);
-  followupDate.addEventListener("change", saveFollowupFromForm);
+  ["followup-from", "followup-to"].forEach((id) => {
+    const field = document.getElementById(id);
+    field.addEventListener("input", refreshStartButton);
+    field.addEventListener("change", saveFollowupFromForm);
+  });
+  document.getElementById("followup-clear-dates").addEventListener("click", clearFollowupDates);
   const followupInterval = document.getElementById("followup-interval");
   followupInterval.addEventListener("input", refreshStartButton);
   followupInterval.addEventListener("change", saveFollowupFromForm);
@@ -657,7 +723,8 @@ function fillSettings() {
   setIfIdle("peer-periods", String(warmup.peerPeriods ?? 1));
   const followup = state.followup || {};
   setIfIdle("followup-body", followup.body || "");
-  setIfIdle("followup-date", followup.date || "");
+  setIfIdle("followup-from", followup.from || followup.date || "");
+  setIfIdle("followup-to", followup.to || "");
   setIfIdle("followup-interval", String(followup.intervalSeconds ?? 600));
   const steps = Array.isArray(followup.steps) ? followup.steps : [];
   setIfIdle("followup-step1-days", String(steps[0]?.days ?? 3));
@@ -1056,15 +1123,26 @@ function onWarmupIndexToggle() {
 function templateEditingLocked() {
   if (!api) return false;
   if (state.busy) return true;
-  const campaigns = state.campaigns || {};
-  return ["campaign", "warmup", "peer-warmup"].some((kind) => {
-    const status = campaigns[kind]?.status;
-    return isActiveStatus(status) || isPausedStatus(status);
-  });
+  return isCampaignRunning();
 }
 
 function setTemplateControlsDisabled(disabled) {
-  ["use-custom-templates", "use-custom-templates-warmup", "use-custom-templates-peer", "custom-subject-input", "custom-subject-add", "custom-subject-import", "custom-body-input", "custom-body-add", "custom-body-import", "custom-template-sample"].forEach((id) => {
+  [
+    "use-custom-templates",
+    "use-custom-templates-warmup",
+    "use-custom-templates-peer",
+    "custom-subject-input",
+    "custom-subject-add",
+    "custom-subject-cancel",
+    "custom-subject-import",
+    "custom-subject-clear",
+    "custom-body-input",
+    "custom-body-add",
+    "custom-body-cancel",
+    "custom-body-import",
+    "custom-body-clear",
+    "custom-template-sample",
+  ].forEach((id) => {
     const node = document.getElementById(id);
     if (node) node.disabled = disabled;
   });
@@ -1082,6 +1160,7 @@ const templateBrowsers = {
   "custom-followup-list": { key: "customFollowups", noun: "follow-up", nouns: "follow-ups" },
 };
 const templateViews = {};
+const templateEditIndex = { subject: -1, body: -1, followup: -1 };
 
 function templateView(listId) {
   if (!templateViews[listId]) templateViews[listId] = { query: "", page: 0, open: -1 };
@@ -1172,17 +1251,37 @@ function renderTemplateBrowser(listId) {
     toggle.dataset.templateList = listId;
     toggle.dataset.templateToggle = String(item.index);
     toggle.title = open ? "Hide the full text" : "Show the full text";
+    const actions = el("div", "template-item-actions");
+    const locked = meta.kind || listId === "custom-followup-list"
+      ? templateEditingLocked()
+      : Boolean(state.busy);
+    if (meta.kind || listId === "custom-followup-list") {
+      const edit = button("linkish", "Edit");
+      if (meta.kind) {
+        edit.dataset.templateKind = meta.kind;
+        edit.dataset.templateIndex = String(item.index);
+        edit.dataset.templateAction = "edit";
+      } else {
+        edit.dataset.followupIndex = String(item.index);
+        edit.dataset.followupAction = "edit";
+      }
+      edit.disabled = locked;
+      actions.append(edit);
+    }
     const remove = button("linkish", "Remove");
     if (meta.kind) {
       remove.dataset.templateKind = meta.kind;
       remove.dataset.templateIndex = String(item.index);
+      remove.dataset.templateAction = "remove";
     } else if (listId === "custom-reply-list") {
       remove.dataset.replyIndex = String(item.index);
     } else {
       remove.dataset.followupIndex = String(item.index);
+      remove.dataset.followupAction = "remove";
     }
-    remove.disabled = meta.kind ? templateEditingLocked() : Boolean(state.busy);
-    row.append(el("span", "template-index", String(item.index + 1)), toggle, remove);
+    remove.disabled = locked;
+    actions.append(remove);
+    row.append(el("span", "template-index", String(item.index + 1)), toggle, actions);
     if (open) row.append(el("p", "template-full", item.text));
     list.append(row);
   });
@@ -1202,6 +1301,7 @@ function renderTemplateBrowser(listId) {
 
 function renderCustomTemplates() {
   Object.keys(templateBrowsers).forEach(renderTemplateBrowser);
+  ["subject", "body", "followup"].forEach(syncTemplateEditChrome);
   setTemplateControlsDisabled(templateEditingLocked());
 }
 
@@ -1363,28 +1463,140 @@ async function importTemplateFile(kind) {
   }
 }
 
+function templateEditMeta(kind) {
+  if (kind === "subject") {
+    return {
+      key: "customSubjects",
+      listId: "custom-subject-list",
+      inputId: "custom-subject-input",
+      addId: "custom-subject-add",
+      cancelId: "custom-subject-cancel",
+      addLabel: "Add",
+      saveLabel: "Save",
+      flag: "useCustomTemplates",
+      empty: "Write a subject first.",
+      duplicate: "That subject is already in the list.",
+      limit: `You can save ${TEMPLATE_LIST_MAX} subjects.`,
+      clearConfirm: "Remove all subject templates?",
+      clearEmpty: "There are no subjects to remove.",
+      cleared: "Removed all subjects.",
+      normalize: (raw) => String(raw || "").replace(/\s+/g, " ").trim(),
+    };
+  }
+  if (kind === "body") {
+    return {
+      key: "customBodies",
+      listId: "custom-body-list",
+      inputId: "custom-body-input",
+      addId: "custom-body-add",
+      cancelId: "custom-body-cancel",
+      addLabel: "Add body",
+      saveLabel: "Save body",
+      flag: "useCustomTemplates",
+      empty: "Write a body first.",
+      duplicate: "That body is already in the list.",
+      limit: `You can save ${TEMPLATE_LIST_MAX} bodies.`,
+      clearConfirm: "Remove all body templates?",
+      clearEmpty: "There are no bodies to remove.",
+      cleared: "Removed all bodies.",
+      normalize: (raw) => String(raw || "").replace(/\r\n/g, "\n").trim(),
+    };
+  }
+  return {
+    key: "customFollowups",
+    listId: "custom-followup-list",
+    inputId: "custom-followup-input",
+    addId: "custom-followup-add",
+    cancelId: "custom-followup-cancel",
+    addLabel: "Add follow-up",
+    saveLabel: "Save follow-up",
+    flag: "useCustomFollowups",
+    empty: "Write a follow-up email first.",
+    duplicate: "That follow-up email is already in the list.",
+    limit: `You can save ${TEMPLATE_LIST_MAX} follow-up emails.`,
+    clearConfirm: "Remove all follow-up emails?",
+    clearEmpty: "There are no follow-up emails to remove.",
+    cleared: "Removed all follow-up emails.",
+    normalize: (raw) => String(raw || "").replace(/\r\n/g, "\n").trim(),
+  };
+}
+
+function syncTemplateEditChrome(kind) {
+  const meta = templateEditMeta(kind);
+  const editing = templateEditIndex[kind] >= 0;
+  const add = document.getElementById(meta.addId);
+  const cancel = document.getElementById(meta.cancelId);
+  if (add) add.textContent = editing ? meta.saveLabel : meta.addLabel;
+  if (cancel) cancel.hidden = !editing;
+}
+
+function beginTemplateEdit(kind, index) {
+  if (templateEditingLocked()) return;
+  const meta = templateEditMeta(kind);
+  const current = templateList(meta.key);
+  if (!(index >= 0) || index >= current.length) return;
+  templateEditIndex[kind] = index;
+  const input = document.getElementById(meta.inputId);
+  if (input) {
+    input.value = current[index];
+    input.focus();
+    if (typeof input.setSelectionRange === "function") {
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    }
+  }
+  syncTemplateEditChrome(kind);
+  showNewestTemplate(meta.listId, index);
+  renderTemplateBrowser(meta.listId);
+}
+
+function cancelTemplateEdit(kind) {
+  const meta = templateEditMeta(kind);
+  templateEditIndex[kind] = -1;
+  const input = document.getElementById(meta.inputId);
+  if (input) input.value = "";
+  syncTemplateEditChrome(kind);
+}
+
+function shiftTemplateEditIndex(kind, removedIndex) {
+  const editing = templateEditIndex[kind];
+  if (editing < 0) return;
+  if (editing === removedIndex) cancelTemplateEdit(kind);
+  else if (editing > removedIndex) templateEditIndex[kind] -= 1;
+}
+
 async function addCustomTemplate(kind) {
-  const inputId = kind === "subject" ? "custom-subject-input" : "custom-body-input";
-  const key = kind === "subject" ? "customSubjects" : "customBodies";
-  const raw = document.getElementById(inputId).value;
-  const text = kind === "subject" ? raw.replace(/\s+/g, " ").trim() : raw.replace(/\r\n/g, "\n").trim();
+  const meta = templateEditMeta(kind);
+  const text = meta.normalize(document.getElementById(meta.inputId).value);
   if (!text) {
-    showStatus(kind === "subject" ? "Write a subject first." : "Write a body first.", "error");
+    showStatus(meta.empty, "error");
     return;
   }
-  const current = templateList(key);
-  if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
-    showStatus(kind === "subject" ? "That subject is already in the list." : "That body is already in the list.", "error");
+  const current = templateList(meta.key).slice();
+  const editing = templateEditIndex[kind];
+  const duplicate = current.some((item, index) => index !== editing && item.toLowerCase() === text.toLowerCase());
+  if (duplicate) {
+    showStatus(meta.duplicate, "error");
+    return;
+  }
+  if (editing >= 0 && editing < current.length) {
+    current[editing] = text;
+    showNewestTemplate(meta.listId, editing);
+    const saved = await saveTemplateLists({ [meta.key]: current, [meta.flag]: true });
+    if (!saved) return;
+    templateEditIndex[kind] = -1;
+    document.getElementById(meta.inputId).value = "";
+    syncTemplateEditChrome(kind);
     return;
   }
   if (current.length >= TEMPLATE_LIST_MAX) {
-    showStatus(kind === "subject" ? `You can save ${TEMPLATE_LIST_MAX} subjects.` : `You can save ${TEMPLATE_LIST_MAX} bodies.`, "error");
+    showStatus(meta.limit, "error");
     return;
   }
-  showNewestTemplate(kind === "subject" ? "custom-subject-list" : "custom-body-list", current.length);
-  const saved = await saveTemplateLists({ [key]: current.concat(text), useCustomTemplates: true });
+  showNewestTemplate(meta.listId, current.length);
+  const saved = await saveTemplateLists({ [meta.key]: current.concat(text), useCustomTemplates: true });
   if (!saved) return;
-  document.getElementById(inputId).value = "";
+  document.getElementById(meta.inputId).value = "";
 }
 
 async function addCustomReply() {
@@ -1410,25 +1622,61 @@ async function addCustomReply() {
 }
 
 async function addCustomFollowup() {
-  const input = document.getElementById("custom-followup-input");
-  const text = input.value.replace(/\r\n/g, "\n").trim();
+  const meta = templateEditMeta("followup");
+  const text = meta.normalize(document.getElementById(meta.inputId).value);
   if (!text) {
-    showStatus("Write a follow-up email first.", "error");
+    showStatus(meta.empty, "error");
     return;
   }
-  const current = templateList("customFollowups");
-  if (current.some((item) => item.toLowerCase() === text.toLowerCase())) {
-    showStatus("That follow-up email is already in the list.", "error");
+  const current = templateList(meta.key).slice();
+  const editing = templateEditIndex.followup;
+  const duplicate = current.some((item, index) => index !== editing && item.toLowerCase() === text.toLowerCase());
+  if (duplicate) {
+    showStatus(meta.duplicate, "error");
+    return;
+  }
+  if (editing >= 0 && editing < current.length) {
+    current[editing] = text;
+    showNewestTemplate(meta.listId, editing);
+    const saved = await saveTemplateLists({ customFollowups: current, useCustomFollowups: true });
+    if (!saved) return;
+    templateEditIndex.followup = -1;
+    document.getElementById(meta.inputId).value = "";
+    syncTemplateEditChrome("followup");
     return;
   }
   if (current.length >= TEMPLATE_LIST_MAX) {
-    showStatus(`You can save ${TEMPLATE_LIST_MAX} follow-up emails.`, "error");
+    showStatus(meta.limit, "error");
     return;
   }
-  showNewestTemplate("custom-followup-list", current.length);
+  showNewestTemplate(meta.listId, current.length);
   const saved = await saveTemplateLists({ customFollowups: current.concat(text), useCustomFollowups: true });
   if (!saved) return;
-  input.value = "";
+  document.getElementById(meta.inputId).value = "";
+}
+
+async function clearCustomTemplates(kind) {
+  if (templateEditingLocked()) return;
+  const meta = templateEditMeta(kind);
+  const current = templateList(meta.key);
+  if (!current.length) {
+    showStatus(meta.clearEmpty, "error");
+    return;
+  }
+  if (!confirm(meta.clearConfirm)) return;
+  templateEditIndex[kind] = -1;
+  const input = document.getElementById(meta.inputId);
+  if (input) input.value = "";
+  syncTemplateEditChrome(kind);
+  const view = templateView(meta.listId);
+  view.open = -1;
+  view.page = 0;
+  const payload = { [meta.key]: [] };
+  if (kind === "followup") payload.useCustomFollowups = true;
+  else payload.useCustomTemplates = true;
+  const saved = await saveTemplateLists(payload);
+  if (!saved) return;
+  showStatus(meta.cleared, "success");
 }
 
 async function removeCustomFollowup(index) {
@@ -1436,6 +1684,7 @@ async function removeCustomFollowup(index) {
   if (!(index >= 0) || index >= current.length) return;
   current.splice(index, 1);
   shiftTemplateOpen("custom-followup-list", index);
+  shiftTemplateEditIndex("followup", index);
   await saveTemplateLists({ customFollowups: current });
 }
 
@@ -1453,6 +1702,7 @@ async function removeCustomTemplate(kind, index) {
   if (!(index >= 0) || index >= current.length) return;
   current.splice(index, 1);
   shiftTemplateOpen(kind === "subject" ? "custom-subject-list" : "custom-body-list", index);
+  shiftTemplateEditIndex(kind, index);
   await saveTemplateLists({ [key]: current });
 }
 
@@ -1749,16 +1999,85 @@ async function startPeerWarmup() {
   }
 }
 
+async function deleteWarmupEmails() {
+  if (!api) {
+    showStatus("Delete warm-up emails after you start the desktop app.", "error");
+    return;
+  }
+  const selected = collectAccounts().filter((account) => (
+    account.selected
+    && account.senderName.trim()
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
+  ));
+  if (!selected.length) {
+    showStatus("Select at least one Gmail account with a read address.", "error");
+    return;
+  }
+  if (!confirm(`Delete warm-up conversations that already have a reply (2 messages) from ${selected.length} selected Gmail account${selected.length === 1 ? "" : "s"}? Up to 10 threads are deleted at a time. This starts as its own job thread.`)) {
+    return;
+  }
+  state.busy = "peer-delete";
+  syncButtons();
+  try {
+    const result = await api.deleteWarmupEmails({
+      ...customTemplatePayload(),
+      accounts: collectAccounts(),
+    });
+    if (!result.ok) {
+      showStatus(result.error || result.message, "error");
+      return;
+    }
+    rememberCampaigns(result.campaigns, result.campaign, "peer-delete");
+    renderProgress();
+    applyCampaignToCards(campaignForTab() || state.campaign);
+    showStatus(result.message || "Delete started.", "success");
+  } catch (error) {
+    showStatus(error.message || String(error), "error");
+  } finally {
+    state.busy = "";
+    syncButtons();
+  }
+}
+
+function followupFormPayload(extra = {}) {
+  const from = document.getElementById("followup-from").value;
+  const to = document.getElementById("followup-to").value;
+  return {
+    body: document.getElementById("followup-body").value,
+    from,
+    to,
+    date: from,
+    intervalSeconds: document.getElementById("followup-interval").value,
+    ...extra,
+  };
+}
+
+function clearFollowupDates() {
+  let cleared = 0;
+  document.querySelectorAll(".gmail-row").forEach((row) => {
+    const from = row.querySelector(".followup-from");
+    const to = row.querySelector(".followup-to");
+    if (!from && !to) return;
+    const had = Boolean((from && from.value) || (to && to.value));
+    if (from) from.value = "";
+    if (to) to.value = "";
+    if (!had) return;
+    cleared += 1;
+    rememberRow(row);
+  });
+  document.querySelectorAll(".profile-node").forEach((node) => syncProfileFollowupDates(node));
+  refreshStartButton();
+  showStatus(
+    cleared ? `Cleared sent dates on ${cleared} Gmail${cleared === 1 ? "" : "s"}.` : "No sent dates to clear.",
+    cleared ? "success" : ""
+  );
+}
+
 async function saveFollowupFromForm() {
   if (!api) return;
   clearTimeout(peerTimer);
   try {
-    const result = await api.saveFollowup({
-      body: document.getElementById("followup-body").value,
-      date: document.getElementById("followup-date").value,
-      intervalSeconds: document.getElementById("followup-interval").value,
-      steps: followupStepsFromForm(),
-    });
+    const result = await api.saveFollowup(followupFormPayload({ steps: followupStepsFromForm() }));
     if (!result.ok) {
       showStatus(result.error, "error");
       return;
@@ -1977,10 +2296,7 @@ async function startDueFollowups() {
   syncButtons();
   try {
     const result = await api.startDueFollowups({
-      body: document.getElementById("followup-body").value,
-      date: document.getElementById("followup-date").value,
-      intervalSeconds: document.getElementById("followup-interval").value,
-      steps: followupStepsFromForm(),
+      ...followupFormPayload({ steps: followupStepsFromForm() }),
       accounts: collectAccounts(),
     });
     if (result.followup) state.followup = result.followup;
@@ -2062,9 +2378,7 @@ async function startFollowup() {
   syncButtons();
   try {
     const result = await api.startFollowup({
-      body: document.getElementById("followup-body").value,
-      date: document.getElementById("followup-date").value,
-      intervalSeconds: document.getElementById("followup-interval").value,
+      ...followupFormPayload(),
       accounts: collectAccounts(),
     });
     if (result.followup) state.followup = result.followup;
@@ -2185,8 +2499,9 @@ function closeConnections() {
 }
 
 async function pauseCampaign(id) {
-  const kind = tabKind();
-  const jobId = typeof id === "string" ? id : controlJob("pause")?.id;
+  const target = typeof id === "string" ? jobsForTab().find((item) => item.id === id) : controlJob("pause");
+  const kind = target?.kind || tabKind();
+  const jobId = target?.id;
   showStatus("Pausing after the current step. Progress will be saved.", "success");
   const result = await api.pauseCampaign({ kind, id: jobId });
   if (!result.ok) showStatus(result.error, "error");
@@ -2196,8 +2511,9 @@ async function pauseCampaign(id) {
 }
 
 async function stopCampaign(id) {
-  const kind = tabKind();
-  const jobId = typeof id === "string" ? id : controlJob("stop")?.id;
+  const target = typeof id === "string" ? jobsForTab().find((item) => item.id === id) : controlJob("stop");
+  const kind = target?.kind || tabKind();
+  const jobId = target?.id;
   showStatus("Stopping.", "success");
   const result = await api.stopCampaign({ kind, id: jobId });
   if (!result.ok) showStatus(result.error, "error");
@@ -2215,8 +2531,13 @@ async function resumeCampaign(id) {
     resumeTimer = null;
   }
   try {
-    const kind = autoResumeKind || tabKind();
-    const jobId = typeof id === "string" ? id : (autoResumeId || controlJob("resume")?.id);
+    const target = typeof id === "string"
+      ? jobsForTab().find((item) => item.id === id)
+      : (autoResumeId
+        ? jobsForTab().find((item) => item.id === autoResumeId)
+        : controlJob("resume"));
+    const kind = autoResumeKind || target?.kind || tabKind();
+    const jobId = typeof id === "string" ? id : (autoResumeId || target?.id);
     const result = await api.resumeCampaign({ kind, id: jobId });
     if (!result.ok) {
       showStatus(result.error, "error");
@@ -2471,12 +2792,13 @@ function renderProfile(profile) {
   title.append(document.createTextNode(profile.envName));
   if (profile.uniqueId != null) title.append(el("span", "help profile-serial", ` #${profile.uniqueId}`));
   text.append(title, el("div", "profile-meta", gmailSummary(profile)));
+  const followupDates = profileFollowupDates(profile, accounts, blocked);
   const hide = button("linkish hide-profile", "Hide");
   hide.dataset.envId = profile.envId;
   hide.title = profile.source === "chrome"
     ? "Remove this profile from the list. It stays in Chrome."
     : "Remove this browser from the list. It stays in MoreLogin.";
-  head.append(twisty, master, text, el("span", profile.running ? "pill open" : "pill", profile.running ? "Open" : "Closed"), hide);
+  head.append(twisty, master, text, followupDates, el("span", profile.running ? "pill open" : "pill", profile.running ? "Open" : "Closed"), hide);
 
   const branch = el("div", "gmail-branch");
   branch.hidden = !expanded;
@@ -2486,6 +2808,92 @@ function renderProfile(profile) {
   text.addEventListener("click", () => twisty.click());
   node.append(head, branch);
   return node;
+}
+
+function sharedAccountDate(accounts, profile, field) {
+  const values = accounts.map((account) => {
+    const pref = prefFor(profile, account);
+    return field === "to"
+      ? String(pref.followupTo || "").trim()
+      : String(pref.followupFrom || pref.followupDate || "").trim();
+  });
+  if (!values.length || values.some((value) => value !== values[0])) return "";
+  return values[0];
+}
+
+function profileFollowupDates(profile, accounts, blocked) {
+  const line = el("div", "profile-followup-dates");
+  line.hidden = currentTab() !== "followup" || !accounts.length;
+  line.append(el("span", "followup-date-caption", "Sent"));
+  const from = document.createElement("input");
+  from.type = "date";
+  from.className = "profile-followup-from";
+  from.value = sharedAccountDate(accounts, profile, "from");
+  from.disabled = blocked;
+  from.title = `Sets the sent start date on every Gmail in ${profile.envName}.`;
+  from.setAttribute("aria-label", `Sent from for every Gmail in ${profile.envName}`);
+  const to = document.createElement("input");
+  to.type = "date";
+  to.className = "profile-followup-to";
+  to.value = sharedAccountDate(accounts, profile, "to");
+  to.disabled = blocked;
+  to.title = `Sets the sent end date on every Gmail in ${profile.envName}. Leave empty to use only the start date.`;
+  to.setAttribute("aria-label", `Sent to for every Gmail in ${profile.envName}`);
+  line.append(from, el("span", "followup-date-sep", "to"), to);
+  return line;
+}
+
+function applyProfileFollowupDates(node, which) {
+  if (!node) return;
+  const source = node.querySelector(which === "to" ? ".profile-followup-to" : ".profile-followup-from");
+  if (!source || source.disabled) return;
+  const value = String(source.value || "").trim();
+  node.querySelectorAll(".gmail-row").forEach((row) => {
+    const field = row.querySelector(which === "to" ? ".followup-to" : ".followup-from");
+    if (!field || field.value === value) return;
+    field.value = value;
+    rememberRow(row);
+  });
+  const envId = String(node.dataset.node || "").replace(/^profile:/, "");
+  const profile = state.profiles.find((item) => item.envId === envId);
+  if (!profile) return;
+  let hiddenChanged = false;
+  gmailAccountsOf(profile).forEach((account) => {
+    const pref = prefFor(profile, account);
+    if (!pref.hidden) return;
+    const prior = state.prefs[pref.key] || {};
+    const current = which === "to"
+      ? String(prior.followupTo || "").trim()
+      : String(prior.followupFrom || prior.followupDate || "").trim();
+    if (current === value) return;
+    const base = {
+      ...prior,
+      key: pref.key,
+      envId,
+      envName: profile.envName,
+      gmailIndex: account.index,
+      email: prior.email || account.email || "",
+    };
+    state.prefs[pref.key] = which === "to"
+      ? { ...base, followupTo: value }
+      : { ...base, followupFrom: value, followupDate: value };
+    hiddenChanged = true;
+  });
+  if (hiddenChanged) schedulePrefsSave();
+}
+
+function syncProfileFollowupDates(node) {
+  if (!node) return;
+  const froms = [...node.querySelectorAll(".gmail-row .followup-from")].map((input) => input.value);
+  const tos = [...node.querySelectorAll(".gmail-row .followup-to")].map((input) => input.value);
+  const from = node.querySelector(".profile-followup-from");
+  const to = node.querySelector(".profile-followup-to");
+  if (from && document.activeElement !== from) {
+    from.value = froms.length && froms.every((value) => value === froms[0]) ? froms[0] : "";
+  }
+  if (to && document.activeElement !== to) {
+    to.value = tos.length && tos.every((value) => value === tos[0]) ? tos[0] : "";
+  }
 }
 
 function renderHidden(hiddenProfiles) {
@@ -2603,6 +3011,15 @@ function renderGmailRow(profile, account) {
   sender.value = senderFor(pref, account);
   sender.placeholder = "First name";
   senderLabel.append(sender);
+  const countryLabel = el("label", "", "Country");
+  const country = document.createElement("input");
+  country.type = "text";
+  country.className = "country";
+  country.value = String(pref.country || "").trim();
+  country.placeholder = "Country";
+  country.maxLength = 80;
+  country.title = "Used as [Country] in email templates for this Gmail.";
+  countryLabel.append(country);
   const limitLabel = el("label", "", "Max");
   const limit = document.createElement("input");
   limit.type = "number";
@@ -2612,7 +3029,9 @@ function renderGmailRow(profile, account) {
     ? limitForTab(pref, currentTab(), state.settings.defaultLimit || 20)
     : (positiveLimit(pref.limit) || positiveLimit(state.settings.defaultLimit) || 20);
   limit.value = String(tabLimit);
-  limit.title = "Max emails";
+  limit.title = currentTab() === "contacts"
+    ? "Max clients this Gmail may send today"
+    : "Max emails";
   limitLabel.append(limit);
   const cvLine = el("div", "cv-line");
   const pick = button("secondary pick-cv", "CV");
@@ -2648,14 +3067,21 @@ function renderGmailRow(profile, account) {
   sendAt.hidden = !scheduleBox.checked;
   sendAt.title = "Required while Send at a time is checked. This Gmail waits until then, and its controls lock while sending.";
   scheduleLine.append(scheduleBox, document.createTextNode("Send at a time"), sendAt);
-  const followupLine = el("label", "followup-date-line");
-  followupLine.append(document.createTextNode("Sent date"));
-  const followupDate = document.createElement("input");
-  followupDate.type = "date";
-  followupDate.className = "followup-date";
-  followupDate.value = pref.followupDate || "";
-  followupDate.title = "Optional. Overrides the Follow-up tab date for this Gmail.";
-  followupLine.append(followupDate);
+  const followupLine = el("div", "followup-date-line");
+  followupLine.append(el("span", "followup-date-caption", "Sent"));
+  const followupFrom = document.createElement("input");
+  followupFrom.type = "date";
+  followupFrom.className = "followup-from";
+  followupFrom.value = pref.followupFrom || pref.followupDate || "";
+  followupFrom.title = "Start of the sent period for this Gmail. Overrides the Follow-up tab.";
+  followupFrom.setAttribute("aria-label", "Sent from");
+  const followupTo = document.createElement("input");
+  followupTo.type = "date";
+  followupTo.className = "followup-to";
+  followupTo.value = pref.followupTo || "";
+  followupTo.title = "End of the sent period for this Gmail. Leave empty to use only the start date.";
+  followupTo.setAttribute("aria-label", "Sent to");
+  followupLine.append(followupFrom, el("span", "followup-date-sep", "to"), followupTo);
   const mention = el("label", "mention-line");
   const mentionBox = document.createElement("input");
   mentionBox.type = "checkbox";
@@ -2668,6 +3094,7 @@ function renderGmailRow(profile, account) {
   const extrasHidden = hidesAccountExtras();
   followupLine.hidden = !followupTab;
   senderLabel.hidden = analyseTab;
+  countryLabel.hidden = analyseTab;
   limitLabel.hidden = analyseTab || currentTab() === "peer";
   cvLine.hidden = extrasHidden;
   contactLine.hidden = extrasHidden;
@@ -2675,7 +3102,7 @@ function renderGmailRow(profile, account) {
   mention.hidden = extrasHidden;
   alert.hidden = true;
   tools.hidden = analyseTab;
-  tools.append(senderLabel, limitLabel, cvLine, contactLine, scheduleLine, followupLine, mention, alert);
+  tools.append(senderLabel, countryLabel, limitLabel, cvLine, contactLine, scheduleLine, followupLine, mention, alert);
   row.append(line, tools);
   paintResumeAlert(row);
   return row;
@@ -2716,6 +3143,7 @@ function senderFor(pref, account) {
 
 function jobHoldLabel(kind) {
   if (kind === "peer-warmup") return "Gmail warm-up";
+  if (kind === "peer-delete") return "Delete emails";
   if (kind === "warmup") return "Business warm-up";
   if (kind === "followup") return "Follow-up";
   if (kind === "analyse") return "Analyse";
@@ -2725,10 +3153,11 @@ function jobHoldLabel(kind) {
 
 function profilesBusyElsewhere() {
   const holders = new Map();
-  for (const kind of ["campaign", "warmup", "peer-warmup", "followup", "analyse"]) {
+  for (const kind of ["campaign", "warmup", "peer-warmup", "peer-delete", "followup", "analyse"]) {
     for (const campaign of jobsOfKind(kind)) {
       const status = String(campaign?.status || "");
-      if (!["running", "scheduled", "paused", "error"].includes(status)) continue;
+      // Paused/error jobs leave Gmails free to select and edit.
+      if (!isActiveStatus(status)) continue;
       for (const account of campaign.accounts || []) {
         const id = String(account?.envId || "");
         if (id && !holders.has(id)) holders.set(id, campaign.kind || kind);
@@ -2873,6 +3302,7 @@ function prefFor(profile, account) {
     selected: selectionSource ? selectionMap(selectionSource)[currentTab()] : false,
     selectedByTab: selectionMap(selectionSource || {}),
     senderName: own ? (saved.senderName || "") : (account.index === 0 ? (fallback.senderName || "") : ""),
+    country: own ? String(saved.country || "").trim() : (account.index === 0 ? String(fallback.country || "").trim() : ""),
     limit: limitForTab(own ? saved : fallback, currentTab(), state.settings.defaultLimit || 20),
     limitByTab: limitBook(own ? saved : fallback, state.settings.defaultLimit || 20),
     cvPath: cv.cvPath,
@@ -2884,7 +3314,9 @@ function prefFor(profile, account) {
       ? (Object.prototype.hasOwnProperty.call(saved, "scheduleSend") ? Boolean(saved.scheduleSend) : Number(saved.sendAt) > 0)
       : false,
     sendAt: Number(saved.sendAt) || 0,
-    followupDate: own ? String(saved.followupDate || "").trim() : (account.index === 0 ? String(fallback.followupDate || "").trim() : ""),
+    followupDate: own ? String(saved.followupDate || saved.followupFrom || "").trim() : (account.index === 0 ? String(fallback.followupDate || fallback.followupFrom || "").trim() : ""),
+    followupFrom: own ? String(saved.followupFrom || saved.followupDate || "").trim() : (account.index === 0 ? String(fallback.followupFrom || fallback.followupDate || "").trim() : ""),
+    followupTo: own ? String(saved.followupTo || "").trim() : (account.index === 0 ? String(fallback.followupTo || "").trim() : ""),
     email: saved.email || account.email || "",
     hidden: own ? Boolean(saved.hidden) : false,
   };
@@ -3063,6 +3495,13 @@ function onProfileEdit(event) {
     refreshSelectionChrome();
     return;
   }
+  if (event.target.classList.contains("profile-followup-from") || event.target.classList.contains("profile-followup-to")) {
+    applyProfileFollowupDates(
+      event.target.closest(".profile-node"),
+      event.target.classList.contains("profile-followup-to") ? "to" : "from"
+    );
+    return;
+  }
   const row = event.target.closest(".gmail-row");
   if (!row) return;
   if (event.target.classList.contains("account-select")) {
@@ -3076,6 +3515,9 @@ function onProfileEdit(event) {
     if (field) field.hidden = !event.target.checked;
   }
   rememberRow(row);
+  if (event.target.classList.contains("followup-from") || event.target.classList.contains("followup-to")) {
+    syncProfileFollowupDates(row.closest(".profile-node"));
+  }
   if (event.target.classList.contains("account-select") || event.target.classList.contains("mention-attachment")) {
     refreshSelectionChrome();
   }
@@ -3248,6 +3690,7 @@ function readRow(row) {
     selected,
     selectedByTab,
     senderName: row.querySelector(".sender").value,
+    country: String(row.querySelector(".country")?.value || "").trim().slice(0, 80),
     limit,
     limitTab,
     limitByTab,
@@ -3256,7 +3699,9 @@ function readRow(row) {
     mentionAttachment: Boolean(row.querySelector(".mention-attachment")?.checked),
     scheduleSend: Boolean(row.querySelector(".use-send-time")?.checked),
     sendAt: parseLocalDateTime(row.querySelector(".send-at")?.value),
-    followupDate: String(row.querySelector(".followup-date")?.value || "").trim(),
+    followupFrom: String(row.querySelector(".followup-from")?.value || "").trim(),
+    followupTo: String(row.querySelector(".followup-to")?.value || "").trim(),
+    followupDate: String(row.querySelector(".followup-from")?.value || "").trim(),
     hidden: row.dataset.hidden === "1" || Boolean(prior.hidden),
     contacts: Array.isArray(prior.contacts) ? prior.contacts : [],
     contactFileName: prior.contactFileName || "",
@@ -3681,7 +4126,7 @@ function paintTodaySent() {
 }
 
 function applyCampaignToCards() {
-  const jobs = jobsOfKind(tabKind()).filter((campaign) => (
+  const jobs = jobsForTab().filter((campaign) => (
     campaign && ["running", "scheduled", "paused", "error", "done"].includes(campaign.status)
   ));
   document.querySelectorAll(".gmail-row").forEach((row) => {
@@ -3713,6 +4158,7 @@ function applyCampaignToCards() {
 function campaignKindLabel(campaign) {
   if (campaign?.kind === "followup") return "Follow-up";
   if (campaign?.kind === "analyse") return "Analyse";
+  if (campaign?.kind === "peer-delete") return "Delete emails";
   if (campaign?.kind === "peer-warmup") return "Gmail warm-up";
   if (campaign?.kind === "warmup") return "Business warm-up";
   return "Sending";
@@ -3733,22 +4179,27 @@ function progressSummary(campaign) {
   const who = accountLines(account).join(" · ");
   const warmup = campaign.kind === "warmup";
   const peer = campaign.kind === "peer-warmup";
+  const peerDelete = campaign.kind === "peer-delete";
   const followup = campaign.kind === "followup";
   const analyse = campaign.kind === "analyse";
-  const sent = peer
-    ? `${campaign.sentTotal || 0} warm-up emails sent`
-    : followup
-      ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
-      : analyse
-        ? `${campaign.sentTotal || 0} sent emails opened`
-        : warmup
-          ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
-          : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
+  const sent = peerDelete
+    ? `${campaign.sentTotal || 0} warm-up conversations deleted`
+    : peer
+      ? `${campaign.sentTotal || 0} warm-up emails sent`
+      : followup
+        ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
+        : analyse
+          ? `${campaign.sentTotal || 0} sent emails opened`
+          : warmup
+            ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
+            : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
   const extra = peer
     ? `${campaign.replyTotal || 0} replies`
-    : analyse
-      ? `${campaign.foundTotal || 0} delivery reports`
-      : "";
+    : peerDelete
+      ? `${campaign.foundTotal || 0} found`
+      : analyse
+        ? `${campaign.foundTotal || 0} delivery reports`
+        : "";
   const toLine = campaign.currentRecipient ? `To ${campaign.currentRecipient}` : "";
   const join = (...parts) => parts.map((part) => String(part || "").trim()).filter(Boolean).join(" · ");
   const pair = (title, detail) => ({ title, lines: detail ? [detail] : [] });
@@ -3817,6 +4268,9 @@ function jobCountText(campaign) {
     const replies = campaign.replyTotal || 0;
     return `${campaign.sentTotal || 0} sent, ${replies} ${replies === 1 ? "reply" : "replies"}`;
   }
+  if (campaign?.kind === "peer-delete") {
+    return `${campaign.sentTotal || 0} deleted`;
+  }
   if (campaign?.kind === "analyse") {
     const found = campaign.foundTotal || 0;
     return `${campaign.sentTotal || 0} opened, ${found} ${found === 1 ? "report" : "reports"}`;
@@ -3842,7 +4296,9 @@ function jobCardDetail(campaign, idleText) {
 
 function renderJobs() {
   for (const job of JOBS) {
-    const list = jobsOfKind(job.kind);
+    const list = job.tab === "peer"
+      ? [...jobsOfKind("peer-warmup"), ...jobsOfKind("peer-delete")]
+      : jobsOfKind(job.kind);
     const live = list.filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
     const campaign = pickPrimary(list);
     const mode = live.length > 1 ? "running" : jobVisualState(campaign);
@@ -4056,13 +4512,13 @@ function progressGapControl(campaign) {
 
 function renderProgress() {
   clearInterval(progressTimer);
-  const jobs = jobsOfKind(tabKind()).filter((campaign) => campaign && campaign.status && campaign.status !== "idle");
+  const jobs = jobsForTab().filter((campaign) => campaign && campaign.status && campaign.status !== "idle");
   const live = jobs.filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
   const shown = live.length ? live : jobs.slice(-1);
   const panel = document.getElementById("progress");
   const paint = () => {
     renderJobs();
-    const currentJobs = jobsOfKind(tabKind()).filter((campaign) => campaign && campaign.status && campaign.status !== "idle");
+    const currentJobs = jobsForTab().filter((campaign) => campaign && campaign.status && campaign.status !== "idle");
     const currentLive = currentJobs.filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
     const rows = currentLive.length ? currentLive : currentJobs.slice(-1);
     if (!rows.length) {
@@ -4203,25 +4659,27 @@ function showTab(name) {
 }
 
 function isCampaignRunning() {
-  return ["campaign", "warmup", "peer-warmup", "followup", "analyse"].some((kind) => (
+  return ["campaign", "warmup", "peer-warmup", "peer-delete", "followup", "analyse"].some((kind) => (
     jobsOfKind(kind).some((campaign) => isActiveStatus(campaign.status))
   ));
 }
 
 function tabJobBusy(tab = state.tab) {
   const own = campaignForTab(tab);
-  return isActiveStatus(own?.status) || isPausedStatus(own?.status);
+  // Only running/scheduled freeze Gmail rows; paused jobs stay editable.
+  return isActiveStatus(own?.status);
 }
 
 function syncButtons() {
-  const ownJobs = jobsOfKind(tabKind());
+  const ownJobs = jobsForTab();
   const running = ownJobs.some((campaign) => isActiveStatus(campaign.status));
   const paused = ownJobs.some((campaign) => isPausedStatus(campaign.status));
   const anyRunning = isCampaignRunning();
   const noApi = !api;
   const busy = Boolean(state.busy);
   const locked = busy;
-  const peerLive = jobsOfKind("peer-warmup").some((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
+  const peerLive = [...jobsOfKind("peer-warmup"), ...jobsOfKind("peer-delete")]
+    .some((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
   ["refresh", "open-selected", "read-gmail"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked || anyRunning;
   });
@@ -4238,16 +4696,19 @@ function syncButtons() {
   ["api-base", "api-token"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked || anyRunning;
   });
-  const kind = tabKind();
-  const jobName = kind === "followup"
-    ? "follow-up"
-    : kind === "analyse"
-      ? "analyse"
-      : kind === "peer-warmup"
-        ? "Gmail warm-up"
-        : kind === "warmup"
-          ? "business warm-up"
-          : "sending";
+  const control = controlJob("pause") || controlJob("resume") || controlJob("stop");
+  const kind = control?.kind || tabKind();
+  const jobName = kind === "peer-delete"
+    ? "delete"
+    : kind === "followup"
+      ? "follow-up"
+      : kind === "analyse"
+        ? "analyse"
+        : kind === "peer-warmup"
+          ? "Gmail warm-up"
+          : kind === "warmup"
+            ? "business warm-up"
+            : "sending";
   const pauseButton = document.getElementById("pause");
   const stopButton = document.getElementById("stop");
   const resumeButton = document.getElementById("resume");
@@ -4263,6 +4724,7 @@ function syncButtons() {
   document.getElementById("start").hidden = state.tab !== "contacts";
   document.getElementById("warmup-start").hidden = state.tab !== "warmup";
   document.getElementById("peer-warmup-start").hidden = state.tab !== "peer";
+  document.getElementById("peer-delete-emails").hidden = state.tab !== "peer";
   document.getElementById("followup-start").hidden = state.tab !== "followup";
   document.getElementById("analyse-start").hidden = state.tab !== "analyse";
   document.getElementById("peer-clear-connections").hidden = state.tab !== "peer";
@@ -4277,10 +4739,13 @@ function syncButtons() {
   if (document.getElementById("use-custom-templates").checked) {
     document.getElementById("email-language").disabled = true;
   }
-  ["use-custom-replies", "use-custom-followups", "custom-followup-input", "custom-followup-add", "custom-followup-import", "custom-followup-sample"].forEach((id) => {
-    document.getElementById(id).disabled = locked;
+  const templatesLocked = Boolean(api) && (locked || templateEditingLocked());
+  ["use-custom-replies", "use-custom-followups", "custom-followup-input", "custom-followup-add", "custom-followup-cancel", "custom-followup-import", "custom-followup-sample", "custom-followup-clear"].forEach((id) => {
+    const node = document.getElementById(id);
+    if (node) node.disabled = templatesLocked;
   });
-  setTemplateControlsDisabled(Boolean(api) && locked);
+  setTemplateControlsDisabled(templatesLocked);
+  ["subject", "body", "followup"].forEach(syncTemplateEditChrome);
   ["warmup-interval", "warmup-mention-attachment", "warmup-email", "warmup-company", "warmup-client"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
@@ -4291,11 +4756,12 @@ function syncButtons() {
     document.getElementById(id).disabled = locked;
   });
   document.querySelectorAll("[data-reply-index], [data-followup-index]").forEach((node) => {
-    node.disabled = locked;
+    node.disabled = templatesLocked;
   });
-  ["followup-interval", "followup-body", "followup-date", "followup-step1-days", "followup-step2-days", "followup-step1-body", "followup-step2-body"].forEach((id) => {
+  ["followup-interval", "followup-body", "followup-from", "followup-to", "followup-step1-days", "followup-step2-days", "followup-step1-body", "followup-step2-body"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
+  document.getElementById("followup-clear-dates").disabled = noApi || locked || tabJobBusy();
   ["analyse-from", "analyse-to", "analyse-limit"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
@@ -4352,6 +4818,10 @@ function setRowsLocked(locked) {
     }
     node.disabled = hold || freeze || held || node.dataset.empty === "1";
   });
+  document.querySelectorAll(".profile-followup-from, .profile-followup-to").forEach((node) => {
+    const envId = String(node.closest(".profile-node")?.dataset.node || "").replace(/^profile:/, "");
+    node.disabled = hold || freeze || peerBusy.has(envId);
+  });
   document.querySelectorAll(".hide-profile, .show-profile, .show-gmail").forEach((node) => {
     node.disabled = hold || isCampaignRunning();
   });
@@ -4371,6 +4841,21 @@ function gapLabel(seconds, allowZero) {
   if (minutes) parts.push(`${minutes} min`);
   if (secs && hours === 0) parts.push(`${secs} sec`);
   return parts.join(" ");
+}
+
+function followupRangeReady(from, to) {
+  const start = String(from || "").trim();
+  const end = String(to || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return false;
+  if (!end) return true;
+  return /^\d{4}-\d{2}-\d{2}$/.test(end) && end >= start;
+}
+
+function periodLabel(from, to) {
+  const start = dayLabel(from);
+  const end = dayLabel(to);
+  if (start && end && start !== end) return `${start} to ${end}`;
+  return start || end || "";
 }
 
 function dayLabel(value) {
@@ -4418,10 +4903,10 @@ function paintActionNote(selected) {
       return;
     }
     const wait = gapLabel(document.getElementById("followup-interval").value, false);
-    const day = dayLabel(document.getElementById("followup-date").value);
-    note.textContent = day
-      ? `${gmails} · sent on ${day} · ${wait} after each reply. An empty search skips that Gmail.`
-      : `${gmails} · ${wait} after each reply. Set a sent date here, or on a Gmail row. An empty search skips that Gmail.`;
+    const when = periodLabel(document.getElementById("followup-from").value, document.getElementById("followup-to").value);
+    note.textContent = when
+      ? `${gmails} · sent ${when} · ${wait} after each reply. An empty search skips that Gmail.`
+      : `${gmails} · ${wait} after each reply. Set a sent period here, or on a Gmail row. An empty search skips that Gmail.`;
     return;
   }
   if (state.tab === "contacts") {
@@ -4486,10 +4971,15 @@ function refreshStartButton() {
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(selectedBusiness.email || "").trim())
     && String(selectedBusiness.firstName || "").trim()
     && String(selectedBusiness.company || "").trim();
+  const warmupAccounts = selected.filter((account) => (
+    account.senderName.trim()
+    && account.limit >= 1
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
+  ));
   const warmupReady = templatesReady
     && warmupIdle
     && listReady
-    && namesReady
+    && warmupAccounts.length > 0
     && warmupInterval >= 3
     && warmupInterval <= 86400;
   document.getElementById("warmup-start").disabled = !warmupReady;
@@ -4499,18 +4989,25 @@ function refreshStartButton() {
   const indexReady = !indexOn || Boolean(String(document.getElementById("warmup-index").value || "").trim());
   const peerReady = templatesReady && repliesReady && indexReady && peerIdle && peerAccounts.length >= 2 && peerInterval >= 3 && peerInterval <= 86400 && peerPeriods >= 1 && peerPeriods <= 30;
   document.getElementById("peer-warmup-start").disabled = !peerReady;
+  const deleteIdle = !jobsOfKind("peer-delete").some((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
+  const deleteReady = deleteIdle && indexReady && peerAccounts.length > 0;
+  document.getElementById("peer-delete-emails").disabled = !deleteReady || Boolean(state.busy);
   const followupInterval = Number(document.getElementById("followup-interval").value);
   const followupBody = String(document.getElementById("followup-body").value || "").trim();
   const followupCustom = document.getElementById("use-custom-followups").checked;
   const followupTextReady = followupCustom ? templateList("customFollowups").length > 0 : Boolean(followupBody);
-  const followupDate = String(document.getElementById("followup-date").value || "").trim();
-  const followupDateOk = /^\d{4}-\d{2}-\d{2}$/.test(followupDate);
-  const followupAccounts = selected.filter((account) => (
-    account.senderName.trim()
-    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
-    && account.limit >= 1
-    && (/^\d{4}-\d{2}-\d{2}$/.test(String(account.followupDate || "").trim()) || followupDateOk)
-  ));
+  const followupFrom = String(document.getElementById("followup-from").value || "").trim();
+  const followupTo = String(document.getElementById("followup-to").value || "").trim();
+  const followupDateOk = followupRangeReady(followupFrom, followupTo);
+  const followupAccounts = selected.filter((account) => {
+    const ownFrom = String(account.followupFrom || account.followupDate || "").trim();
+    const ownTo = String(account.followupTo || "").trim();
+    const ownReady = Boolean(ownFrom || ownTo) && followupRangeReady(ownFrom, ownTo);
+    return account.senderName.trim()
+      && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
+      && account.limit >= 1
+      && (ownReady || (!ownFrom && !ownTo && followupDateOk));
+  });
   const followupReady = followupIdle
     && followupAccounts.length > 0
     && followupAccounts.length === selected.length

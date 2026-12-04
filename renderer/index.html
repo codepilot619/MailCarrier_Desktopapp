@@ -120,7 +120,7 @@
         <div id="pane-peer" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Gmail warm-up</h2>
-            <p class="help">Checked Gmail accounts email each other once, then reply. Connections stay until you clear them. Click a Gmail to see its send record, including replies.</p>
+            <p class="help">Checked Gmail accounts email each other once, then reply. Connections stay until you clear them. Click a Gmail to see its send record, including replies. Delete emails runs as its own job thread: it searches Inbox only for conversations that already have the warm-up index and a reply (2 or more messages), opens each one, then clicks the top toolbar Delete. Free profiles can delete while other jobs run. Pause and Resume work like the other jobs.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Connections</h3>
@@ -166,7 +166,7 @@
             </label>
             <p class="help">Checked: each warm-up reply picks one email from this list at random. Unchecked: each reply uses a built-in reply.</p>
             <div id="custom-reply-editor" hidden>
-              <p class="help">Search the list and click a line to read the full reply. [Name] and {sender} are your first name, [Recipient] is the other Gmail's first name, and [Company] is Metaroom. Import a CSV or TXT file to add many replies. In TXT, put --- on its own line between replies. In CSV, each row is one reply. Download TXT and CSV saves sample reply files.</p>
+              <p class="help">Search the list and click a line to read the full reply. [Name] and {sender} are your first name, [Recipient] is the other Gmail's first name, [Company] is Metaroom, and [Country] is the Country field on that Gmail. Import a CSV or TXT file to add many replies. In TXT, put --- on its own line between replies. In CSV, each row is one reply. Download TXT and CSV saves sample reply files.</p>
               <label class="field" for="custom-reply-input">Reply email
                 <textarea id="custom-reply-input" rows="4" maxlength="8000" placeholder="Thanks for your email.&#10;&#10;Best regards,&#10;[Name]"></textarea>
               </label>
@@ -211,20 +211,29 @@
           </details>
           <details class="more">
             <summary>How a period works</summary>
-            <p class="help">Each checked Gmail sends one job email to the next checked Gmail it is not connected to. One Gmail receives at most 3 warm-up emails in a period. If that Gmail already has 3, the sender emails another selected Gmail that is not connected yet and still has fewer than 3. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If one Gmail hits an error, warm-up continues with the next Gmail. After the last email, the app waits 15 seconds, then each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. The reply search uses the same index, in:anywhere w-u unless you set a custom index. If a message is in Spam, the app clicks Report not spam after the reply. The Gmail that sent that email is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods go to a Gmail that is not connected yet.</p>
+            <p class="help">Each checked Gmail sends one job email to the next checked Gmail it is not connected to. One Gmail receives at most 3 warm-up emails in a period. If that Gmail already has 3, the sender emails another selected Gmail that is not connected yet and still has fewer than 3. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If one Gmail hits an error, warm-up continues with the next Gmail. After the last email, the app waits 15 seconds, then each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods go to a Gmail that is not connected yet.</p>
           </details>
         </div>
 
         <div id="pane-followup" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Follow-up</h2>
-            <p class="help">Reply to mail sent on this date. A date on a Gmail row overrides it. {sender} and [Name] are that Gmail's first name. Click a Gmail to see its send record.</p>
+            <p class="help">Reply to mail sent in this period. A date on a browser sets that sent period on every Gmail in it. A period on a Gmail row overrides it. {sender} and [Name] are that Gmail's first name. [Country] is the Country field on that Gmail. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">One-shot follow-up</h3>
-            <label class="field" for="followup-date">Sent date for all
-              <input id="followup-date" type="date">
-            </label>
+            <div class="split">
+              <label class="field" for="followup-from">From
+                <input id="followup-from" type="date">
+              </label>
+              <label class="field" for="followup-to">To
+                <input id="followup-to" type="date">
+              </label>
+            </div>
+            <div class="row-actions">
+              <button id="followup-clear-dates" type="button" class="linkish">Clear dates</button>
+            </div>
+            <p class="help">Leave To empty to use only From. Clear dates removes the sent period on every Gmail, so those accounts use the period above.</p>
             <label class="field" for="followup-body">Follow-up email
               <textarea id="followup-body" rows="6" spellcheck="true" placeholder="Hi,&#10;&#10;Just following up on my previous email.&#10;&#10;Best regards,&#10;{sender}"></textarea>
             </label>
@@ -234,14 +243,16 @@
             </label>
             <p class="help">Checked: each follow-up picks one email from this list at random. Unchecked: each follow-up uses the email above.</p>
             <div id="custom-followup-editor" hidden>
-              <p class="help">Search the list and click a line to read the full follow-up. {sender} and [Name] are that Gmail's first name. Import a CSV or TXT file to add many follow-ups. In TXT, put --- on its own line between follow-ups. In CSV, each row is one follow-up. Download TXT and CSV saves sample follow-up files.</p>
+              <p class="help">Search the list and click a line to read the full follow-up. {sender} and [Name] are that Gmail's first name. [Country] is the Country field on that Gmail. Import a CSV or TXT file to add many follow-ups. In TXT, put --- on its own line between follow-ups. In CSV, each row is one follow-up. Download TXT and CSV saves sample follow-up files.</p>
               <label class="field" for="custom-followup-input">Follow-up email to add
                 <textarea id="custom-followup-input" rows="4" maxlength="8000" placeholder="Hi,&#10;&#10;Just checking in.&#10;&#10;Best regards,&#10;[Name]"></textarea>
               </label>
               <div class="row-actions">
                 <button id="custom-followup-add" type="button" class="secondary">Add follow-up</button>
+                <button id="custom-followup-cancel" type="button" class="secondary" hidden>Cancel edit</button>
                 <button id="custom-followup-import" type="button" class="secondary">Import</button>
                 <button id="custom-followup-sample" type="button" class="secondary">Download TXT and CSV</button>
+                <button id="custom-followup-clear" type="button" class="linkish">Remove all</button>
               </div>
               <div class="template-browser" data-template-browser="custom-followup-list">
                 <div class="template-browser-bar">
@@ -266,7 +277,7 @@
           </div>
           <details class="more">
             <summary>Scheduled sequence</summary>
-            <p class="help">After a client email is sent, step 1 and step 2 go out when their days have passed. A reply or a bounced address stops the sequence. A step with its own email keeps that text. An empty step uses a saved follow-up email when that checkbox is on, and otherwise uses the follow-up email above. The follow-up button still uses the sent date.</p>
+            <p class="help">After a client email is sent, step 1 and step 2 go out when their days have passed. A reply or a bounced address stops the sequence. A step with its own email keeps that text. An empty step uses a saved follow-up email when that checkbox is on, and otherwise uses the follow-up email above. The follow-up button still uses the sent period.</p>
             <div class="split">
               <label class="field" for="followup-step1-days">Step 1 after days
                 <input id="followup-step1-days" type="number" min="0" max="365" value="3">
@@ -287,7 +298,7 @@
           </details>
           <details class="more">
             <summary>Which emails get a reply</summary>
-            <p class="help">The app searches that day's Sent mail for threads that still have only one message from you. A draft in that thread is deleted before the reply. Selected Gmails take turns, one follow-up each, until each reaches its Max. Once a search has no matches left, that Gmail is not searched again. If one Gmail hits an error, follow-up continues with the next Gmail.</p>
+            <p class="help">The app searches Sent mail in that period for threads that still have only one message from you. A draft in that thread is deleted before the reply. Selected Gmails take turns, one follow-up each, until each reaches its Max. Once a search has no matches left, that Gmail is not searched again. If one Gmail hits an error, follow-up continues with the next Gmail.</p>
           </details>
         </div>
 
@@ -316,7 +327,7 @@
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmail accounts without their own list send this shared list. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
+            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
@@ -351,12 +362,14 @@
               Use my subject and body templates
             </label>
             <div id="custom-template-editor" hidden>
-              <p class="help">Each new email picks one subject and one body at random. Search a list and click a line to read the full text. [Name] is your name, [Company] is the company, and [Recipient] is the first name. Leave this off to use the built-in language templates. The same checkbox is on Business warm-up and Gmail warm-up. Warm-up replies and follow-up emails have their own lists. Import a CSV or TXT file to add many at once. In TXT, put one subject on each line, and put --- on its own line between bodies. In CSV, each row is one text. Download TXT and CSV saves sample files for both lists.</p>
+              <p class="help">Each new email picks one subject and one body at random. Search a list and click a line to read the full text. [Name] is your name, [Company] is the company, [Recipient] is the first name, and [Country] is the Country field on that Gmail. If Country is empty, any sentence that includes [Country] is removed. Leave this off to use the built-in language templates; when Country is set, those built-in bodies also add “I'm based in [Country].” as the third or fourth sentence. The same checkbox is on Business warm-up and Gmail warm-up. Warm-up replies and follow-up emails have their own lists. Import a CSV or TXT file to add many at once. In TXT, put one subject on each line, and put --- on its own line between bodies. In CSV, each row is one text. Download TXT and CSV saves sample files for both lists.</p>
               <label class="field" for="custom-subject-input">Subject templates
                 <span class="template-add">
                   <input id="custom-subject-input" type="text" maxlength="200" placeholder="Ready to help [Company]">
                   <button id="custom-subject-add" type="button" class="secondary">Add</button>
+                  <button id="custom-subject-cancel" type="button" class="secondary" hidden>Cancel</button>
                   <button id="custom-subject-import" type="button" class="secondary">Import</button>
+                  <button id="custom-subject-clear" type="button" class="linkish">Remove all</button>
                 </span>
               </label>
               <div class="template-browser" data-template-browser="custom-subject-list">
@@ -372,12 +385,14 @@
                 </div>
               </div>
               <label class="field" for="custom-body-input">Body templates
-                <textarea id="custom-body-input" rows="5" maxlength="8000" placeholder="Hello [Recipient],&#10;&#10;I am [Name] from [Company]."></textarea>
+                <textarea id="custom-body-input" rows="5" maxlength="8000" placeholder="Hello [Recipient],&#10;&#10;I am [Name] from [Country]."></textarea>
               </label>
               <div class="row-actions">
                 <button id="custom-body-add" type="button" class="secondary">Add body</button>
+                <button id="custom-body-cancel" type="button" class="secondary" hidden>Cancel edit</button>
                 <button id="custom-body-import" type="button" class="secondary">Import</button>
                 <button id="custom-template-sample" type="button" class="secondary">Download TXT and CSV</button>
+                <button id="custom-body-clear" type="button" class="linkish">Remove all</button>
               </div>
               <div class="template-browser" data-template-browser="custom-body-list">
                 <div class="template-browser-bar">
@@ -412,7 +427,7 @@
           </div>
           <details class="more">
             <summary>Lists, columns, and send times</summary>
-            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. A Gmail with its own list stays on that list. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
+            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. A Gmail with its own list stays on that list. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
           </details>
         </div>
       </div>
@@ -422,6 +437,7 @@
         <div class="action-buttons">
           <button id="warmup-start" type="button" disabled>Start warming up</button>
           <button id="peer-warmup-start" type="button" hidden disabled>Start Gmail warm-up</button>
+          <button id="peer-delete-emails" type="button" class="secondary" hidden disabled>Delete emails</button>
           <button id="followup-start" type="button" hidden disabled>Start follow-up</button>
           <button id="analyse-start" type="button" hidden disabled>Start analysing</button>
           <button id="start" type="button" hidden disabled>Start Sending Emails</button>

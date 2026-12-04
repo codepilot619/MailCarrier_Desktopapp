@@ -5,7 +5,9 @@ const path = require("path");
 const desktopRoot = path.join(__dirname, "..");
 const repoRoot = path.join(desktopRoot, "..");
 const buildDir = path.join(desktopRoot, "build");
-const sourcePng = path.join(repoRoot, "icons", "mail-carrier-128.png");
+const localIconPng = path.join(desktopRoot, "icons", "mail-carrier-128.png");
+const repoIconPng = path.join(repoRoot, "icons", "mail-carrier-128.png");
+const sourcePng = fs.existsSync(repoIconPng) ? repoIconPng : localIconPng;
 const iconPng = path.join(buildDir, "icon.png");
 const iconIco = path.join(buildDir, "icon.ico");
 
@@ -14,11 +16,24 @@ function copyFile(from, to) {
   fs.copyFileSync(from, to);
 }
 
-copyFile(
-  path.join(repoRoot, "shared", "email-content.js"),
-  path.join(desktopRoot, "shared", "email-content.js"),
-);
-copyFile(sourcePng, path.join(desktopRoot, "icons", "mail-carrier-128.png"));
+function syncFromRepo(relativePath) {
+  const from = path.join(repoRoot, relativePath);
+  const to = path.join(desktopRoot, relativePath);
+  if (fs.existsSync(from)) {
+    copyFile(from, to);
+    return;
+  }
+  if (!fs.existsSync(to)) {
+    throw new Error(`Missing ${relativePath}. Expected ${from} or ${to}.`);
+  }
+}
+
+syncFromRepo(path.join("shared", "email-content.js"));
+if (sourcePng === repoIconPng) {
+  copyFile(sourcePng, localIconPng);
+} else if (!fs.existsSync(localIconPng)) {
+  throw new Error(`Missing icons/mail-carrier-128.png at ${localIconPng}.`);
+}
 fs.mkdirSync(buildDir, { recursive: true });
 
 const psPath = path.join(buildDir, "make-icon.ps1");

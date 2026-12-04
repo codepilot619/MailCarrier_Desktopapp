@@ -403,30 +403,118 @@ function customTemplateErrors(input) {
   return errors;
 }
 
-function applyPlaceholders(text, contact, senderName) {
-  return String(text ?? "")
-    .replace(/\[Name\]/g, senderName || "")
-    .replace(/\[Company\]/g, contact?.company || "")
-    .replace(/\[Recipient\]/g, String(contact?.name || "").trim());
+function cleanPlaceholderGaps(text) {
+  return String(text || "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([(\[{])\s+/g, "$1")
+    .replace(/\s+([)\]}])/g, "$1")
+    .trim();
 }
 
-function formatReplyText(text, senderName, contact) {
+function withoutMarkedSentences(text, marker) {
+  const needle = marker instanceof RegExp ? marker : /\[Country\]/;
+  return String(text)
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph
+      .split(/(?<=[.!?。।])\s+/)
+      .filter((sentence) => sentence.trim() && !needle.test(sentence))
+      .join(" ")
+      .trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+const COUNTRY_LINE_BY_LANGUAGE = {
+  en: (country) => `I'm based in ${country}.`,
+  zh: (country) => `我居住在 ${country}。`,
+  hi: (country) => `मैं ${country} में रहता/रहती हूँ।`,
+  de: (country) => `Ich bin in ${country} ansässig.`,
+};
+
+const SIGNATURE_START = /(?:\n|^)(?:Best regards,|Mit freundlichen Grüßen,|此致|सादर,)\s*\n/i;
+const SENTENCE_END = /[.!?。।](?=\s|$)/g;
+
+function countrySentence(language, country) {
+  const value = String(country || "").trim();
+  if (!value) return "";
+  const build = COUNTRY_LINE_BY_LANGUAGE[language] || COUNTRY_LINE_BY_LANGUAGE.en;
+  return build(value);
+}
+
+// Built-in bodies do not include [Country]. When a Gmail row has Country set and
+// custom templates are off, insert the location line as the 3rd sentence (or 4th
+// when the opening only has one short sentence before a longer intro).
+function insertCountrySentence(body, language, country) {
+  const line = countrySentence(language, country);
+  if (!line) return String(body || "");
+  const text = String(body || "");
+  if (text.includes(line)) return text;
+
+  let prefix = text;
+  let suffix = "";
+  const signature = text.match(SIGNATURE_START);
+  if (signature && signature.index != null) {
+    prefix = text.slice(0, signature.index);
+    suffix = text.slice(signature.index);
+  }
+
+  const ends = [];
+  SENTENCE_END.lastIndex = 0;
+  let found;
+  while ((found = SENTENCE_END.exec(prefix)) !== null) {
+    ends.push(found.index + 1);
+  }
+
+  // Prefer 3rd sentence. Use 4th when sentence 2 is a very short opener
+  // (under ~40 chars) and a fuller intro sentence follows.
+  let afterCount = 2;
+  if (ends.length >= 3) {
+    const second = prefix.slice(ends[0], ends[1]).replace(/\s+/g, " ").trim();
+    if (second.length > 0 && second.length < 40) afterCount = 3;
+  }
+  if (ends.length < afterCount) {
+    const before = prefix.replace(/\s+$/, "");
+    return before ? `${before}\n\n${line}${suffix}` : `${line}${suffix}`;
+  }
+
+  const insertAt = ends[afterCount - 1];
+  let restStart = insertAt;
+  while (restStart < prefix.length && /[ \t]/.test(prefix[restStart])) restStart += 1;
+  while (restStart < prefix.length && prefix[restStart] === "\n") restStart += 1;
+  const before = prefix.slice(0, insertAt).replace(/[ \t]+$/, "");
+  const rest = prefix.slice(restStart).replace(/^\s+/, "");
+  if (!rest) return `${before}\n\n${line}${suffix}`;
+  return `${before}\n\n${line}\n\n${rest}${suffix}`;
+}
+
+function applyPlaceholders(text, contact, senderName, extras = {}) {
+  const country = typeof extras === "string"
+    ? extras
+    : String(extras?.country || "").trim();
+  let next = String(text ?? "");
+  if (!country && /\[Country\]/.test(next)) {
+    next = withoutMarkedSentences(next, /\[Country\]/);
+    if (/\[Country\]/.test(next)) next = cleanPlaceholderGaps(next.replace(/\[Country\]/g, ""));
+  }
+  return next
+    .replace(/\[Name\]/g, senderName || "")
+    .replace(/\[Company\]/g, contact?.company || "")
+    .replace(/\[Recipient\]/g, String(contact?.name || "").trim())
+    .replace(/\[Country\]/g, country);
+}
+
+function formatReplyText(text, senderName, contact, extras = {}) {
   const first = String(senderName || "").replace(/\s+/g, " ").trim().split(" ")[0] || "";
-  return applyPlaceholders(text, contact, first).replace(/\{sender\}/gi, first);
+  return applyPlaceholders(text, contact, first, extras).replace(/\{sender\}/gi, first);
 }
 
 const ATTACH_SENTENCE = /attach|附上|已附|beigefügt|anhang|संलग्न/i;
 
 function withoutAttachSentences(text) {
-  return String(text)
-    .split(/\n{2,}/)
-    .map((paragraph) => paragraph
-      .split(/(?<=[.!?。।])\s+/)
-      .filter((sentence) => sentence.trim() && !ATTACH_SENTENCE.test(sentence))
-      .join(" ")
-      .trim())
-    .filter(Boolean)
-    .join("\n\n");
+  return withoutMarkedSentences(text, ATTACH_SENTENCE);
 }
 
 function pickItem(list, index) {
@@ -437,24 +525,29 @@ function pickItem(list, index) {
 
 function personalizeEmail(language, contact, senderName, options = {}) {
   const library = globalThis.emailContentByLanguage;
-  const content = library[language] || library.en;
+  const lang = library[language] ? language : "en";
+  const content = library[lang] || library.en;
   const recipient = contact?.name || "";
   const customSubjects = options.useCustom ? normalizeTemplateList(options.subjects) : [];
   const customBodies = options.useCustom
     ? normalizeTemplateList(options.bodies ?? options.templates, { multiline: true })
     : [];
   const useCustom = customSubjects.length > 0 && customBodies.length > 0;
+  const placeholders = { country: options.country };
   const subject = applyPlaceholders(
     pickItem(useCustom ? customSubjects : content.subjects, options.subjectIndex),
     contact,
-    senderName || ""
+    senderName || "",
+    placeholders
   );
   let message = applyPlaceholders(
     pickItem(useCustom ? customBodies : content.templates, options.templateIndex),
     contact,
-    senderName || ""
+    senderName || "",
+    placeholders
   );
   if (options.includeAttach === false) message = withoutAttachSentences(message);
+  if (!useCustom) message = insertCountrySentence(message, lang, options.country);
   const greetingLine = recipient ? content.greeting + " " + recipient + "," : content.greeting + ",";
   const bodyText = useCustom ? message : greetingLine + "\n\n" + message;
   const bodyHtml = escapeHtmlText(bodyText).replace(/\n/g, "<br>");

@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("mailCarrier", {
   saveGmailStatus: (payload) => ipcRenderer.invoke("gmail-status:save", payload),
   startWarmup: (payload) => ipcRenderer.invoke("warmup:start", payload),
   startPeerWarmup: (payload) => ipcRenderer.invoke("warmup:start-peers", payload),
+  deleteWarmupEmails: (payload) => ipcRenderer.invoke("warmup:delete-emails", payload),
   applyWarmupPlan: (payload) => ipcRenderer.invoke("warmup:apply-plan", payload),
   runWarmupPlan: (payload) => ipcRenderer.invoke("warmup:run-plan", payload),
   saveFollowup: (followup) => ipcRenderer.invoke("followup:save", followup),

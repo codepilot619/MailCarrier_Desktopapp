@@ -1,7 +1,7 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require("electron");
+const { app, BrowserWindow, Tray, dialog, ipcMain, Menu, nativeImage } = require("electron");
 const fs = require("fs");
 const path = require("path");
-const { CampaignHub, CAMPAIGN_KINDS, campaignView, createAnalyseCampaign, createCampaign, createFollowupCampaign, createPeerWarmupCampaign, createWarmupCampaign, normalizeCampaignKind, profilesBusyExcept, splitAccountKey, validateAnalyseInput, validateCampaignInput, validateFollowupInput, validateWarmupInput } = require("./lib/campaign");
+const { CampaignHub, CAMPAIGN_KINDS, campaignView, createAnalyseCampaign, createCampaign, createFollowupCampaign, createPeerDeleteCampaign, createPeerWarmupCampaign, createWarmupCampaign, liveClaimedContactEmails, normalizeCampaignKind, profilesBusyExcept, splitAccountKey, validateAnalyseInput, validateCampaignInput, validateFollowupInput, validatePeerDeleteInput, validateWarmupInput, withoutClaimedContacts } = require("./lib/campaign");
 const { ChromeProfiles, directoryFromChromeId, isChromeEnvId, removeUnusedJunction } = require("./lib/chrome-profiles");
 const { parseContactFile } = require("./lib/contacts");
 const gmail = require("./lib/gmail");
@@ -9,8 +9,8 @@ const { MoreLoginClient, normalizeBaseUrl } = require("./lib/morelogin");
 const { mergeGmailStatus } = require("./lib/sheet-status");
 const { analysisRecord } = require("./lib/analyse");
 const { localDayKey, sequenceAccounts, todayWarmupLimit, withoutLeftOff } = require("./lib/clients");
-const { Store, businessesFromInput, cvForEmail, followupRecord, mergeAccountPref, rememberSenderName, syncCvs, warmupRecord } = require("./lib/store");
-const { validatePeerWarmupInput } = require("./lib/peer-warmup");
+const { Store, businessesFromInput, contactsSentToday, cvForEmail, followupRecord, mergeAccountPref, rememberSenderName, syncCvs, warmupRecord } = require("./lib/store");
+const { validatePeerWarmupInput, warmupMarkerFrom, WARMUP_MARKER } = require("./lib/peer-warmup");
 const { sampleTemplateFiles } = require("./lib/template-samples");
 const { normalizeTemplateList, parseTemplateFileText } = require((() => {
   const candidates = [
@@ -23,18 +23,104 @@ const { normalizeTemplateList, parseTemplateFileText } = require((() => {
 const LANGUAGES = ["en", "zh", "hi", "de"];
 
 function windowIconPath() {
-  const devIcon = path.join(__dirname, "..", "icons", "mail-carrier-128.png");
-  const packagedIcon = path.join(__dirname, "icons", "mail-carrier-128.png");
-  if (app.isPackaged) return packagedIcon;
-  return fs.existsSync(devIcon) ? devIcon : packagedIcon;
+  const candidates = [
+    path.join(__dirname, "build", "icon.ico"),
+    path.join(__dirname, "icons", "mail-carrier-128.png"),
+    path.join(__dirname, "..", "icons", "mail-carrier-128.png"),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[1];
 }
+
+function trayIconImage() {
+  const file = windowIconPath();
+  const image = nativeImage.createFromPath(file);
+  if (image.isEmpty()) return nativeImage.createEmpty();
+  if (process.platform === "win32") {
+    const sized = image.resize({ width: 16, height: 16 });
+    return sized.isEmpty() ? image : sized;
+  }
+  return image;
+}
+
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let trayHintShown = false;
 let store = null;
 let morelogin = null;
 let chromeProfiles = null;
 let hub = null;
 let currentProfiles = [];
 const logs = [];
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function ensureTray() {
+  if (tray) return;
+  tray = new Tray(trayIconImage());
+  tray.setToolTip("Mail Carrier");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: "Open Mail Carrier",
+      click: () => showMainWindow(),
+    },
+    { type: "separator" },
+    {
+      label: "Quit",
+      click: () => requestQuit(),
+    },
+  ]));
+  tray.on("click", () => showMainWindow());
+  tray.on("double-click", () => showMainWindow());
+}
+
+function hideToTray() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  ensureTray();
+  mainWindow.hide();
+  if (!trayHintShown && tray) {
+    trayHintShown = true;
+    try {
+      tray.displayBalloon({
+        title: "Mail Carrier",
+        content: "Still running in the background. Open it from the taskbar tray icon.",
+      });
+    } catch (_) {
+      // Balloon is optional on some Windows setups.
+    }
+  }
+}
+
+function requestQuit() {
+  if (hub && hub.isActive()) {
+    const choice = dialog.showMessageBoxSync(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+      type: "warning",
+      buttons: ["Keep running", "Quit"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Mail Carrier still has work running.",
+      detail: "Business warm-up, Gmail warm-up, follow-up, or sending may still be in progress. If you quit, open the app again and press Resume on that tab.",
+    });
+    if (choice === 0) {
+      showMainWindow();
+      return;
+    }
+  }
+  isQuitting = true;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+  app.quit();
+}
 
 function send(event) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -594,15 +680,20 @@ async function readGmailAccounts(envIds, openIfClosed) {
   return errors;
 }
 
-async function refreshProfiles(settings) {
+async function refreshProfiles(settings, options = {}) {
   if (settings) saveSettings(settings);
   const loaded = await reloadProfileLists();
   const hidden = hiddenIds();
   const hiddenCount = currentProfiles.filter((profile) => hidden.has(String(profile.envId))).length;
   const visible = currentProfiles.filter((profile) => !hidden.has(String(profile.envId)));
-  const readIds = visible
-    .filter((profile) => profile.running && profile.debugPort)
-    .map((profile) => profile.envId);
+  // Boot / source switch only reloads the profile list. Probing open browsers
+  // can open a tab that hits Gmail's Atom feed and shows Chrome's HTTP auth
+  // Username/Password dialog on MoreLogin. Explicit Refresh (readAll) still reads.
+  const readIds = options.readAll === true
+    ? visible
+      .filter((profile) => profile.running && profile.debugPort)
+      .map((profile) => profile.envId)
+    : [];
   if (readIds.length) {
     log("info", `Reading signed-in Gmail in ${readIds.length} open browser${readIds.length === 1 ? "" : "s"}.`);
   }
@@ -651,6 +742,9 @@ async function refreshProfiles(settings) {
 function saveFollowup(partial = {}) {
   const next = { ...store.data.followup };
   if (partial.body != null) next.body = String(partial.body);
+  if (partial.from != null) next.from = String(partial.from || "");
+  else if (partial.date != null) next.from = String(partial.date || "");
+  if (partial.to != null) next.to = String(partial.to || "");
   if (partial.date != null) next.date = String(partial.date || "");
   if (partial.intervalSeconds != null && partial.intervalSeconds !== "") {
     const interval = Number(partial.intervalSeconds);
@@ -737,16 +831,13 @@ function createWindow() {
   }
 
   mainWindow.on("close", (event) => {
-    if (!hub || !hub.isActive()) return;
-    const choice = dialog.showMessageBoxSync(mainWindow, {
-      type: "warning",
-      buttons: ["Keep sending", "Quit"],
-      defaultId: 0,
-      cancelId: 0,
-      message: "Mail Carrier still has work running.",
-      detail: "Business warm-up, Gmail warm-up, follow-up, or sending may still be in progress. If you quit, open the app again and press Resume on that tab.",
-    });
-    if (choice === 0) event.preventDefault();
+    if (isQuitting) return;
+    event.preventDefault();
+    hideToTray();
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 }
 
@@ -761,9 +852,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle("profiles:refresh", async (_event, settings) => {
+  ipcMain.handle("profiles:refresh", async (_event, settings, options) => {
     try {
-      const result = await refreshProfiles(settings);
+      const result = await refreshProfiles(settings, options || {});
       log("info", result.connection);
       return { ok: true, ...result };
     } catch (error) {
@@ -787,6 +878,7 @@ function registerIpc() {
           await gmail.focusGmailInbox(opened.debugPort, opened.targetId, {
             browserWSEndpoint: opened.browserWSEndpoint || "",
             gmailIndex: request.gmailIndex,
+            focus: true,
           });
         }
         log("info", `${label} mailbox is open.`);
@@ -1075,9 +1167,22 @@ function registerIpc() {
     const shared = withoutLeftOff(store.data.contacts, store.data.clients);
     dropped += shared.dropped;
     if (dropped) log("info", `Left ${dropped} bounced client${dropped === 1 ? "" : "s"} off this send.`);
+    // Never take clients already claimed by another live Contacts thread.
+    // Those stay on that thread until it stops; unsent ones return to shared then.
+    const liveClaimed = liveClaimedContactEmails(
+      hub.list("campaign").map((runner) => runner?.campaign).filter(Boolean)
+    );
+    const freeShared = withoutClaimedContacts(shared.contacts, liveClaimed);
+    const dailySent = {};
+    for (const account of accounts) {
+      const email = String(account.email || "").trim().toLowerCase();
+      if (!email || Object.prototype.hasOwnProperty.call(dailySent, email)) continue;
+      dailySent[email] = contactsSentToday(store.data, email);
+    }
     const input = {
-      contacts: shared.contacts,
+      contacts: freeShared,
       accounts,
+      dailySent,
       language: store.data.settings.language,
       intervalSeconds: store.data.settings.intervalSeconds,
       betweenAccountSeconds: store.data.settings.betweenAccountSeconds ?? 0,
@@ -1093,10 +1198,24 @@ function registerIpc() {
       return { ok: false, error: errors.slice(0, 3).join(" ") };
     }
     try {
-      const view = hub.start(createCampaign(input));
+      const campaign = createCampaign(input);
+      if ((campaign.accounts || []).every((account) => (Number(account.limit) || 0) < 1)) {
+        return { ok: false, error: "Every selected Gmail already reached today's Max." };
+      }
+      if (campaign.claimedShared) {
+        // Keep clients that did not fit this thread (past Max, or already on a
+        // Gmail's own list) in the shared list for the next Contacts thread.
+        // Do not strip clients from another running thread.
+        store.data.contacts = Array.isArray(campaign.leftoverContacts)
+          ? campaign.leftoverContacts
+          : [];
+        delete campaign.leftoverContacts;
+        store.save();
+      }
+      const view = hub.start(campaign);
       const when = Number(view?.startTime) || 0;
       log("info", when > Date.now() + 1000 ? `Sending starts at ${new Date(when).toLocaleString()}.` : "Sending.");
-      return { ok: true, campaign: view, campaigns: hub.views(), settings: store.data.settings };
+      return { ok: true, campaign: view, campaigns: hub.views(), settings: store.data.settings, contacts: store.data.contacts };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -1282,6 +1401,44 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle("warmup:delete-emails", async (_event, payload) => {
+    const chosen = Array.isArray(payload?.accounts) ? payload.accounts.filter((account) => account.selected) : [];
+    const available = takeFreeProfiles(chosen);
+    if (!available.ok) return { ok: false, error: available.error };
+    const selected = available.kept;
+    try {
+      const templates = templatePayload(payload);
+      if (Object.keys(templates).length) saveSettings(templates);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const settings = store.data.settings || {};
+    const input = {
+      accounts: selected,
+      useCustomWarmupIndex: settings.useCustomWarmupIndex === true,
+      warmupIndex: settings.warmupIndex,
+    };
+    const errors = validatePeerDeleteInput(input);
+    if (errors.length) return { ok: false, error: errors.slice(0, 3).join(" ") };
+    try {
+      saveAccountRows(payload?.accounts || []);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      const view = hub.start(createPeerDeleteCampaign(input));
+      log("info", `Deleting finished warm-up emails on ${selected.length} Gmail account${selected.length === 1 ? "" : "s"}.`);
+      return {
+        ok: true,
+        campaign: view,
+        campaigns: hub.views(),
+        message: `Delete started on ${selected.length} Gmail account${selected.length === 1 ? "" : "s"}.`,
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  });
+
   ipcMain.handle("followup:save", (_event, partial) => {
     try {
       return { ok: true, followup: saveFollowup(partial || {}) };
@@ -1437,7 +1594,9 @@ function saveAnalysis(partial = {}) {
     try {
       followup = saveFollowup({
         body: payload?.body,
-        date: payload?.date,
+        from: payload?.from,
+        to: payload?.to,
+        date: payload?.date ?? payload?.from,
         intervalSeconds: payload?.intervalSeconds,
       });
       saveAccountRows(payload?.accounts || []);
@@ -1447,6 +1606,8 @@ function saveAnalysis(partial = {}) {
     const input = {
       accounts: selected,
       body: followup.body,
+      from: followup.from,
+      to: followup.to,
       date: followup.date,
       intervalSeconds: followup.intervalSeconds,
       useCustomFollowups: store.data.settings.useCustomFollowups === true,
@@ -1472,7 +1633,9 @@ function saveAnalysis(partial = {}) {
     try {
       followup = saveFollowup({
         body: payload?.body,
-        date: payload?.date,
+        from: payload?.from,
+        to: payload?.to,
+        date: payload?.date ?? payload?.from,
         intervalSeconds: payload?.intervalSeconds,
         steps: payload?.steps,
       });
@@ -1484,10 +1647,13 @@ function saveAnalysis(partial = {}) {
     if (!accounts.length) {
       return { ok: true, due: 0, followup, message: "No follow-up is due. A client is due after the step's days, until they reply or the address bounces." };
     }
+    const periodFrom = followup.from || followup.date || localDayKey();
     const input = {
       accounts,
       body: followup.body,
-      date: followup.date || localDayKey(),
+      from: periodFrom,
+      to: followup.to,
+      date: periodFrom,
       intervalSeconds: followup.intervalSeconds,
       useCustomFollowups: store.data.settings.useCustomFollowups === true,
       customFollowups: store.data.settings.customFollowups,
@@ -1511,9 +1677,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    showMainWindow();
   });
 
   app.whenReady().then(() => {
@@ -1527,9 +1691,9 @@ if (!gotLock) {
         browserWSEndpoint: session.browserWSEndpoint,
         gmailIndex,
         focus: false,
-        compose: true,
       }),
     });
+    gmail.setProtectedTargetLookup(() => (chromeProfiles ? chromeProfiles.ownedTargetIds() : []));
     removeUnusedJunction(chromeProfiles.linkPath, chromeProfiles.userDataDir).catch(() => {});
     hub = new CampaignHub({
       getMorelogin: () => ({
@@ -1543,9 +1707,18 @@ if (!gotLock) {
     });
     registerIpc();
     createWindow();
+    ensureTray();
+  });
+
+  app.on("before-quit", () => {
+    isQuitting = true;
   });
 
   app.on("window-all-closed", () => {
-    app.quit();
+    if (process.platform !== "darwin" && isQuitting) app.quit();
+  });
+
+  app.on("activate", () => {
+    showMainWindow();
   });
 }
