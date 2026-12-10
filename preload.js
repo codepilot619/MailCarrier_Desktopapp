@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld("mailCarrier", {
   importAccountContacts: (payload) => ipcRenderer.invoke("contacts:import-account", payload),
   clearAccountContacts: (payload) => ipcRenderer.invoke("contacts:clear-account", payload),
   clearContacts: () => ipcRenderer.invoke("contacts:clear"),
+  deleteContact: (payload) => ipcRenderer.invoke("contacts:delete", payload || {}),
+  deleteContactList: (payload) => ipcRenderer.invoke("contacts:delete-list", payload || {}),
   pickCv: () => ipcRenderer.invoke("cv:pick"),
   savePrefs: (prefs) => ipcRenderer.invoke("prefs:save", prefs),
   startCampaign: (payload) => ipcRenderer.invoke("campaign:start", payload),

@@ -54,6 +54,10 @@
       <span class="job-top"><span class="job-name">Contacts</span><span class="job-state">Ready</span></span>
       <span class="job-detail">Send to client lists</span>
     </button>
+    <button id="job-schedule" class="job" type="button" data-tab="schedule" aria-pressed="false">
+      <span class="job-top"><span class="job-name">Schedule</span><span class="job-state">Ready</span></span>
+      <span class="job-detail">Schedule client emails in Gmail</span>
+    </button>
   </nav>
 
   <main>
@@ -64,6 +68,7 @@
         <button id="tab-followup" type="button" role="tab" aria-selected="false" aria-controls="pane-followup" title="Follow up on emails sent on a chosen day">Follow-up<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-analyse" type="button" role="tab" aria-selected="false" aria-controls="pane-analyse" title="Read Mail Delivery Subsystem reports in sent mail">Analyse<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-contacts" type="button" role="tab" aria-selected="false" aria-controls="pane-contacts" title="Send to client lists">Contacts<span class="tab-pip" data-state="idle" hidden></span></button>
+        <button id="tab-schedule" type="button" role="tab" aria-selected="false" aria-controls="pane-schedule" title="Schedule client emails in Gmail">Schedule<span class="tab-pip" data-state="idle" hidden></span></button>
       </div>
       <p id="last-history" class="history"></p>
       <div class="panel-body">
@@ -211,7 +216,7 @@
           </details>
           <details class="more">
             <summary>How a period works</summary>
-            <p class="help">Each checked Gmail sends one job email to the next checked Gmail it is not connected to. One Gmail receives at most 3 warm-up emails in a period. If that Gmail already has 3, the sender emails another selected Gmail that is not connected yet and still has fewer than 3. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If one Gmail hits an error, warm-up continues with the next Gmail. After the last email, the app waits 15 seconds, then each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods go to a Gmail that is not connected yet.</p>
+            <p class="help">Each checked Gmail sends one warm-up email. It prefers a checked Gmail it is not connected to that still has fewer than 2 warm-up emails this period. If every new Gmail already has 2, it still emails one it is not connected to. If it is already connected to every other checked Gmail, it still sends to the one with the fewest warm-up emails this period. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If one Gmail hits an error, warm-up continues with the next Gmail. After the last email, the app waits 15 seconds, then each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods prefer a Gmail that is not connected yet, and still send when every selected Gmail is already connected.</p>
           </details>
         </div>
 
@@ -324,10 +329,42 @@
           </div>
         </div>
 
+        <div id="pane-schedule" role="tabpanel" hidden>
+          <div class="pane-intro">
+            <h2 class="pane-title">Schedule</h2>
+            <p class="help">Check the Gmail accounts here. Set the date and time once. Every checked Gmail uses it. Minutes is the wait between emails from the same Gmail, plus or minus up to 3 minutes. Minutes later starts the next Gmail after the previous one. Each browser schedules at the same time. Gmail accounts in one browser still go one after another. These checks are separate from Contacts. Start Sending Emails on Contacts still sends now.</p>
+          </div>
+          <div class="form-block">
+            <h3 class="block-label">Scheduled sending</h3>
+            <p class="help">Gmail uses each account's own timezone. 02:00 is 02:00 on that Gmail, even when this computer is on CET. 0 minutes later keeps that same start time on every Gmail.</p>
+            <div class="send-schedule-apply">
+              <label class="send-schedule-field">Date
+                <input id="schedule-apply-date" type="date">
+              </label>
+              <label class="send-schedule-field">Time
+                <input id="schedule-apply-time" type="time">
+              </label>
+              <label class="send-schedule-field">Minutes
+                <input id="schedule-apply-gap" type="number" min="3" max="180" value="5" title="Minutes between emails from the same Gmail, plus or minus up to 3.">
+              </label>
+              <label class="send-schedule-field">Minutes later
+                <input id="schedule-gmail-offset" type="number" min="0" max="720" value="0" title="0 uses the same start time. Any other number starts each next Gmail that many minutes later.">
+              </label>
+              <button id="schedule-apply-all" type="button" class="secondary" hidden>Copy this time onto every Gmail</button>
+            </div>
+            <label class="checkline" for="schedule-per-gmail">
+              <input id="schedule-per-gmail" type="checkbox">
+              Set a different time on each Gmail
+            </label>
+            <p id="schedule-shared-preview" class="help">Set the date and time once. Every checked Gmail uses it.</p>
+            <div id="send-schedule-list"></div>
+          </div>
+        </div>
+
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
+            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. Each imported file is saved. Delete file removes that file. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
@@ -335,6 +372,8 @@
               <button id="import-contacts" type="button">Import shared list</button>
               <button id="clear-contacts" type="button" class="linkish">Clear</button>
             </div>
+            <div id="shared-file-lists" class="shared-lists"></div>
+            <input id="shared-contact-search" type="search" placeholder="Search shared contacts" aria-label="Search shared contacts">
             <p id="client-summary" class="help">No client record yet.</p>
             <div class="row-actions">
               <button id="client-show" type="button" class="secondary">Show client record</button>
@@ -427,7 +466,7 @@
           </div>
           <details class="more">
             <summary>Lists, columns, and send times</summary>
-            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. A Gmail with its own list stays on that list. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
+            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. A Gmail with its own list stays on that list. A contact leaves that list after it is sent once. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
           </details>
         </div>
       </div>
@@ -441,6 +480,7 @@
           <button id="followup-start" type="button" hidden disabled>Start follow-up</button>
           <button id="analyse-start" type="button" hidden disabled>Start analysing</button>
           <button id="start" type="button" hidden disabled>Start Sending Emails</button>
+          <button id="send-schedule" type="button" hidden disabled>Schedule sending</button>
           <button id="pause" type="button" class="secondary" hidden>Pause</button>
           <button id="resume" type="button" class="secondary" hidden>Resume Sending</button>
           <button id="stop" type="button" class="danger" hidden>Stop Sending</button>

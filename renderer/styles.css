@@ -397,7 +397,7 @@ button.template-preview:hover:not(:disabled) {
 
 .jobs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   padding: 0 12px 12px;
 }
@@ -669,6 +669,14 @@ main {
 
 .business-actions button { padding: 4px 8px; }
 
+.shared-lists { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.shared-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shared-list-row .linkish { flex: none; }
+#shared-contact-search { width: 100%; margin: 8px 0; }
+#contacts-preview { max-height: 320px; }
+.shared-contacts { width: 100%; }
+.shared-contacts td:last-child, .shared-contacts th:last-child { width: 64px; text-align: right; }
+
 .preview {
   max-height: 180px;
   overflow: auto;
@@ -734,6 +742,8 @@ main {
 }
 
 .send-record-table.cols-3 { grid-template-columns: 1.2fr 1.2fr auto; }
+
+.send-record-table.cols-4 { grid-template-columns: 1.1fr 1.1fr 1.1fr auto; }
 
 .send-record-table.cols-2 { grid-template-columns: 1fr auto; }
 
@@ -1147,6 +1157,61 @@ th { background: var(--soft); }
   display: flex;
   align-items: center;
   gap: 6px;
+  font-weight: 650;
+}
+
+.send-schedule-apply,
+.send-schedule-row {
+  display: grid;
+  gap: 6px 8px;
+  align-items: end;
+  margin-top: 10px;
+}
+
+.send-schedule-apply {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.send-schedule-row {
+  grid-template-columns: 1fr 1fr minmax(88px, 120px);
+}
+
+.send-schedule-apply .secondary { grid-column: 1 / -1; justify-self: start; }
+
+.send-schedule-apply.is-invalid {
+  outline: 1px solid var(--danger);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+@media (max-width: 720px) {
+  .send-schedule-apply { grid-template-columns: 1fr 1fr; }
+}
+
+.send-schedule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.send-schedule-preview {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.send-schedule-row.is-invalid {
+  outline: 1px solid var(--danger);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.send-schedule-name {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 650;
 }
 

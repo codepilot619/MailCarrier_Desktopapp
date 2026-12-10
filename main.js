@@ -1,14 +1,15 @@
 const { app, BrowserWindow, Tray, dialog, ipcMain, Menu, nativeImage } = require("electron");
 const fs = require("fs");
 const path = require("path");
-const { CampaignHub, CAMPAIGN_KINDS, campaignView, createAnalyseCampaign, createCampaign, createFollowupCampaign, createPeerDeleteCampaign, createPeerWarmupCampaign, createWarmupCampaign, liveClaimedContactEmails, normalizeCampaignKind, profilesBusyExcept, splitAccountKey, validateAnalyseInput, validateCampaignInput, validateFollowupInput, validatePeerDeleteInput, validateWarmupInput, withoutClaimedContacts } = require("./lib/campaign");
+const { CampaignHub, CAMPAIGN_KINDS, campaignView, claimedContactEmails, contactListViews, createAnalyseCampaign, createCampaign, createFollowupCampaign, createPeerDeleteCampaign, createPeerWarmupCampaign, createWarmupCampaign, deleteContactList, dropContactByEmail, dropEmailFromContactLists, liveClaimedContactEmails, mergeContactLists, normalizeCampaignKind, profilesBusyExcept, rememberImportedList, removeContactsFromCampaign, splitAccountKey, syncContactLists, validateAnalyseInput, validateCampaignInput, validateFollowupInput, validatePeerDeleteInput, validateWarmupInput, withoutClaimedContacts } = require("./lib/campaign");
 const { ChromeProfiles, directoryFromChromeId, isChromeEnvId, removeUnusedJunction } = require("./lib/chrome-profiles");
 const { parseContactFile } = require("./lib/contacts");
 const gmail = require("./lib/gmail");
 const { MoreLoginClient, normalizeBaseUrl } = require("./lib/morelogin");
 const { mergeGmailStatus } = require("./lib/sheet-status");
 const { analysisRecord } = require("./lib/analyse");
-const { localDayKey, sequenceAccounts, todayWarmupLimit, withoutLeftOff } = require("./lib/clients");
+const { localDayKey, sequenceAccounts, todayWarmupLimit, withoutLeftOff, withoutSent } = require("./lib/clients");
+const { parseScheduleLocal } = require("./lib/followup");
 const { Store, businessesFromInput, contactsSentToday, cvForEmail, followupRecord, mergeAccountPref, rememberSenderName, syncCvs, warmupRecord } = require("./lib/store");
 const { validatePeerWarmupInput, warmupMarkerFrom, WARMUP_MARKER } = require("./lib/peer-warmup");
 const { sampleTemplateFiles } = require("./lib/template-samples");
@@ -175,13 +176,35 @@ function publishCampaign(view, kind) {
     campaign: view,
     campaigns: hub ? hub.views() : {},
     contacts: store.data.contacts,
+    contactLists: contactListViews(store.data.contacts, store.data.contactLists),
     clients: store.data.clients || {},
+    prefs: store.data.accountPrefs || {},
     history: store.data.history,
     analysis: store.data.analysis || null,
     sentToday: store.data.sentToday || null,
+    scheduledSent: store.data.scheduledSent || null,
     sendLog: store.data.sendLog || null,
     gmailStatus: store.data.gmailStatus || {},
   });
+}
+
+function sharedListKeep(extraCampaign) {
+  const emails = new Set();
+  if (hub) {
+    const running = [...hub.list("campaign"), ...hub.list("schedule")]
+      .map((runner) => runner?.campaign)
+      .filter(Boolean);
+    for (const email of liveClaimedContactEmails(running)) emails.add(email);
+  }
+  if (extraCampaign) {
+    for (const email of claimedContactEmails(extraCampaign)) emails.add(email);
+  }
+  return emails;
+}
+
+function saveContactFileLayer(extraCampaign) {
+  store.data.contactLists = syncContactLists(store.data.contacts, store.data.contactLists, sharedListKeep(extraCampaign));
+  return contactListViews(store.data.contacts, store.data.contactLists);
 }
 
 function moreLoginOptions(baseUrl, token) {
@@ -431,7 +454,7 @@ function saveSettings(partial = {}) {
     if (!(limit >= 1)) throw new Error("Max emails must be at least 1.");
     const rounded = Math.round(limit);
     const tab = String(partial.limitTab || "");
-    const tabs = ["warmup", "contacts", "followup", "analyse"];
+    const tabs = ["warmup", "contacts", "followup", "analyse", "schedule"];
     if (tabs.includes(tab)) {
       const prior = next.limitByTab && typeof next.limitByTab === "object" ? next.limitByTab : {};
       const base = Number(next.defaultLimit) >= 1 ? Math.round(Number(next.defaultLimit)) : 20;
@@ -465,6 +488,11 @@ function saveSettings(partial = {}) {
     next.customFollowups = normalizeTemplateList(partial.customFollowups, { multiline: true });
   }
   if (partial.browserSource != null) next.browserSource = browserSourceOf(partial.browserSource);
+  if (partial.sendScheduleDate != null) next.sendScheduleDate = String(partial.sendScheduleDate || "");
+  if (partial.sendScheduleTime != null) next.sendScheduleTime = String(partial.sendScheduleTime || "");
+  if (partial.sendScheduleGapMinutes != null && partial.sendScheduleGapMinutes !== "") {
+    next.sendScheduleGapMinutes = partial.sendScheduleGapMinutes;
+  }
   store.data.settings = next;
   store.save();
   installMoreLogin(new MoreLoginClient(moreLoginOptions(next.apiBase, next.apiToken)));
@@ -754,6 +782,11 @@ function saveFollowup(partial = {}) {
     next.intervalSeconds = Math.round(interval);
   }
   if (partial.steps != null) next.steps = partial.steps;
+  if (partial.scheduleDate != null) next.scheduleDate = String(partial.scheduleDate || "");
+  if (partial.scheduleTime != null) next.scheduleTime = String(partial.scheduleTime || "");
+  if (partial.scheduleGapMinutes != null && partial.scheduleGapMinutes !== "") {
+    next.scheduleGapMinutes = partial.scheduleGapMinutes;
+  }
   const saved = followupRecord(next);
   store.data.followup = saved;
   store.save();
@@ -767,6 +800,7 @@ function snapshot() {
     followup: store.data.followup,
     analysis: store.data.analysis,
     contacts: store.data.contacts,
+    contactLists: contactListViews(store.data.contacts, store.data.contactLists),
     clients: store.data.clients || {},
     history: store.data.history,
     profiles: profileViews(),
@@ -775,6 +809,7 @@ function snapshot() {
     cvs: store.data.cvs || {},
     senderNames: store.data.senderNames || {},
     sentToday: store.data.sentToday || null,
+    scheduledSent: store.data.scheduledSent || null,
     sendLog: store.data.sendLog || null,
     gmailStatus: store.data.gmailStatus,
     gmailConnections: store.data.gmailConnections || [],
@@ -1037,13 +1072,26 @@ function registerIpc() {
     if (picked.canceled || !picked.filePaths[0]) return { ok: true, canceled: true };
     try {
       const parsed = parseContactFile(picked.filePaths[0]);
-      store.data.contacts = parsed.contacts;
+      if (!parsed.contacts.length) return { ok: false, error: "That file has no email addresses." };
+      const previous = Array.isArray(store.data.contacts) ? store.data.contacts : [];
+      const contacts = mergeContactLists(parsed.contacts, previous);
+      const fileName = path.basename(picked.filePaths[0]);
+      store.data.contacts = contacts;
+      store.data.contactLists = rememberImportedList(
+        contacts,
+        store.data.contactLists,
+        fileName,
+        parsed.contacts,
+        sharedListKeep()
+      );
       store.save();
       return {
         ok: true,
-        contacts: parsed.contacts,
+        contacts,
+        contactLists: contactListViews(store.data.contacts, store.data.contactLists),
         skipped: parsed.skipped,
         count: parsed.contacts.length,
+        total: contacts.length,
       };
     } catch (error) {
       return { ok: false, error: error.message || "Could not read that file." };
@@ -1052,8 +1100,43 @@ function registerIpc() {
 
   ipcMain.handle("contacts:clear", () => {
     store.data.contacts = [];
+    store.data.contactLists = [];
     store.save();
-    return { ok: true, contacts: [] };
+    return { ok: true, contacts: [], contactLists: [] };
+  });
+
+  ipcMain.handle("contacts:delete", (_event, payload) => {
+    const email = String(payload?.email || "").trim();
+    if (!email) return { ok: false, error: "Choose a contact to delete." };
+    const result = dropContactByEmail(store.data.contacts, email);
+    if (!result.removed) return { ok: false, error: "That contact is not on the shared list." };
+    if (hub) {
+      for (const runner of [...hub.list("campaign"), ...hub.list("schedule")]) {
+        if (runner?.campaign) removeContactsFromCampaign(runner.campaign, [email]);
+      }
+    }
+    store.data.contacts = result.contacts;
+    store.data.contactLists = dropEmailFromContactLists(store.data.contactLists, email);
+    const contactLists = saveContactFileLayer();
+    store.save();
+    return { ok: true, contacts: store.data.contacts, contactLists };
+  });
+
+  ipcMain.handle("contacts:delete-list", (_event, payload) => {
+    const lists = Array.isArray(store.data.contactLists) ? store.data.contactLists : [];
+    const existing = lists.find((list) => list.id === String(payload?.id || ""));
+    const result = deleteContactList(store.data.contacts, lists, payload?.id);
+    if (result.missing) return { ok: false, error: "That file is already gone." };
+    if (hub && existing) {
+      for (const runner of [...hub.list("campaign"), ...hub.list("schedule")]) {
+        if (runner?.campaign) removeContactsFromCampaign(runner.campaign, existing.emails);
+      }
+    }
+    store.data.contacts = result.contacts;
+    store.data.contactLists = result.lists;
+    const contactLists = saveContactFileLayer();
+    store.save();
+    return { ok: true, contacts: store.data.contacts, contactLists, removed: result.removed };
   });
 
   const TEMPLATE_IMPORTS = {
@@ -1150,10 +1233,19 @@ function registerIpc() {
       return { ok: false, error: error.message };
     }
     let dropped = 0;
+    let removedSent = 0;
     const accounts = selected.map((account) => {
       const index = Number(account.gmailIndex) || 0;
-      const pref = store.data.accountPrefs[accountPrefKey(account.envId, index)] || {};
-      const own = withoutLeftOff(Array.isArray(pref.contacts) ? pref.contacts : [], store.data.clients);
+      const key = accountPrefKey(account.envId, index);
+      const pref = store.data.accountPrefs[key];
+      const stored = Array.isArray(pref?.contacts) ? pref.contacts : [];
+      const unsent = withoutSent(stored, store.data.clients);
+      if (pref && unsent.length !== stored.length) {
+        removedSent += stored.length - unsent.length;
+        pref.contacts = unsent;
+        if (!unsent.length) pref.contactFileName = "";
+      }
+      const own = withoutLeftOff(unsent, store.data.clients);
       dropped += own.dropped;
       return {
         ...account,
@@ -1161,16 +1253,24 @@ function registerIpc() {
         gmailIndex: index,
         contacts: own.contacts,
         scheduleSend: Boolean(account.scheduleSend),
-        sendAt: account.scheduleSend ? (Number(account.sendAt) || Number(pref.sendAt) || 0) : 0,
+        sendAt: account.scheduleSend ? (Number(account.sendAt) || Number(pref?.sendAt) || 0) : 0,
+        gmailSchedule: Boolean(account.gmailSchedule),
+        gmailScheduleDate: String(account.gmailScheduleDate || "").trim(),
+        gmailScheduleTime: String(account.gmailScheduleTime || "").trim(),
+        gmailScheduleGapMinutes: account.gmailScheduleGapMinutes,
       };
     });
     const shared = withoutLeftOff(store.data.contacts, store.data.clients);
     dropped += shared.dropped;
+    if (removedSent) {
+      store.save();
+      log("info", `Removed ${removedSent} already-sent contact${removedSent === 1 ? "" : "s"} from the Gmail list.`);
+    }
     if (dropped) log("info", `Left ${dropped} bounced client${dropped === 1 ? "" : "s"} off this send.`);
     // Never take clients already claimed by another live Contacts thread.
     // Those stay on that thread until it stops; unsent ones return to shared then.
     const liveClaimed = liveClaimedContactEmails(
-      hub.list("campaign").map((runner) => runner?.campaign).filter(Boolean)
+      [...hub.list("campaign"), ...hub.list("schedule")].map((runner) => runner?.campaign).filter(Boolean)
     );
     const freeShared = withoutClaimedContacts(shared.contacts, liveClaimed);
     const dailySent = {};
@@ -1179,6 +1279,13 @@ function registerIpc() {
       if (!email || Object.prototype.hasOwnProperty.call(dailySent, email)) continue;
       dailySent[email] = contactsSentToday(store.data, email);
     }
+    for (const account of accounts) {
+      account.gmailScheduleAt = account.gmailSchedule
+        ? parseScheduleLocal(account.gmailScheduleDate, account.gmailScheduleTime)
+        : 0;
+      account.scheduleGapMinutes = account.gmailScheduleGapMinutes;
+    }
+    const scheduling = accounts.some((account) => account.gmailSchedule);
     const input = {
       contacts: freeShared,
       accounts,
@@ -1189,6 +1296,8 @@ function registerIpc() {
       startDelaySeconds: 0,
       includeAttach: store.data.settings.mentionAttachment !== false,
       ...outboundTemplates(store.data.settings),
+      kind: payload?.kind === "schedule" ? "schedule" : "campaign",
+      now: Date.now(),
     };
     const errors = validateCampaignInput(input);
     if (errors.length) {
@@ -1200,7 +1309,15 @@ function registerIpc() {
     try {
       const campaign = createCampaign(input);
       if ((campaign.accounts || []).every((account) => (Number(account.limit) || 0) < 1)) {
-        return { ok: false, error: "Every selected Gmail already reached today's Max." };
+        const reached = (campaign.accounts || []).map((account) => {
+          const email = String(account.email || "").trim().toLowerCase();
+          const sent = Math.max(0, Number(dailySent[email]) || 0);
+          const who = account.email || account.envName || "Gmail";
+          return `${who} already sent ${sent} today`;
+        });
+        const shown = reached.slice(0, 3).join(". ");
+        const more = reached.length > 3 ? ` ${reached.length - 3} more reached today's Max too.` : "";
+        return { ok: false, error: `${shown}.${more} Raise Max above that number, or wait until tomorrow.` };
       }
       if (campaign.claimedShared) {
         // Keep clients that did not fit this thread (past Max, or already on a
@@ -1210,11 +1327,14 @@ function registerIpc() {
           ? campaign.leftoverContacts
           : [];
         delete campaign.leftoverContacts;
+        saveContactFileLayer(campaign);
         store.save();
       }
       const view = hub.start(campaign);
       const when = Number(view?.startTime) || 0;
-      log("info", when > Date.now() + 1000 ? `Sending starts at ${new Date(when).toLocaleString()}.` : "Sending.");
+      log("info", scheduling
+        ? "Scheduling client emails in Gmail."
+        : when > Date.now() + 1000 ? `Sending starts at ${new Date(when).toLocaleString()}.` : "Sending.");
       return { ok: true, campaign: view, campaigns: hub.views(), settings: store.data.settings, contacts: store.data.contacts };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -1612,6 +1732,7 @@ function saveAnalysis(partial = {}) {
       intervalSeconds: followup.intervalSeconds,
       useCustomFollowups: store.data.settings.useCustomFollowups === true,
       customFollowups: store.data.settings.customFollowups,
+      now: Date.now(),
     };
     const errors = validateFollowupInput(input);
     if (errors.length) return { ok: false, error: errors.slice(0, 3).join(" "), followup };
@@ -1684,6 +1805,13 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     store = new Store(path.join(app.getPath("userData"), "mail-carrier-state.json"));
     recoverInterruptedCampaign();
+    const savedJobs = store.data.campaigns?.jobs;
+    store.data.contactLists = syncContactLists(
+      store.data.contacts,
+      store.data.contactLists,
+      liveClaimedContactEmails(savedJobs && typeof savedJobs === "object" ? Object.values(savedJobs) : [])
+    );
+    store.save();
     rebuildClient();
     chromeProfiles = new ChromeProfiles({
       onStatus: (message) => log("info", message),

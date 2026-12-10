@@ -39,11 +39,18 @@ const {
   liveClaimedContactEmails,
   withoutClaimedContacts,
   removeContactsFromCampaign,
+  mergeContactLists,
+  dropContactByEmail,
+  rememberImportedList,
+  deleteContactList,
+  dropEmailFromContactLists,
+  contactListViews,
+  syncContactLists,
 } = require("../lib/campaign");
 const { mapContactRows, parseContactFile } = require("../lib/contacts");
 const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require("../lib/analyse");
-const { applyFollowupTemplate, followupSentQuery, normalizeFollowupDay } = require("../lib/followup");
-const { addConnection, nextPeer, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
+const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes } = require("../lib/followup");
+const { addConnection, nextPeer, peerForSend, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
 const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
 const {
@@ -55,7 +62,7 @@ const {
   postJson,
 } = require("../lib/morelogin");
 const { exportUrlFromSheetLink, fetchSheetText, loadStatusFromUrl, loadStatusMap, mergeGmailStatus, statusesFromCsv, statusesFromFile } = require("../lib/sheet-status");
-const { Store, businessesFromInput, cvForEmail, cvsFromPrefs, followupRecord, localDayKey, mergeAccountPref, recordDailySend, recordKindSend, rememberSenderName, selectionRecord, senderNameFor, senderNameKey, sentTodayCount, syncCvs, warmupRecord } = require("../lib/store");
+const { Store, businessesFromInput, contactsSentToday, cvForEmail, cvsFromPrefs, followupRecord, localDayKey, mergeAccountPref, recordDailySend, recordKindSend, rememberScheduledSend, rememberSenderName, selectionRecord, senderNameFor, senderNameKey, sentTodayCount, syncCvs, warmupRecord } = require("../lib/store");
 
 const root = path.join(__dirname, "..", "..");
 
@@ -252,6 +259,42 @@ test("parse a csv contact file", () => {
   assert.equal(parsed.contacts[0].email, "jane@example.com");
   assert.equal(parsed.contacts[0].company, "Acme");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a shared import keeps the old list behind the new file", () => {
+  const merged = mergeContactLists(
+    [contact("New", "new@example.com", "Nco"), contact("Ann", "ann@example.com", "Updated")],
+    [contact("Ann", "ann@example.com", "Aco"), contact("Old", "old@example.com", "Oco")]
+  );
+  assert.deepEqual(merged.map((item) => item.email), ["new@example.com", "ann@example.com", "old@example.com"]);
+  assert.equal(merged[1].company, "Updated");
+});
+
+test("deleting one shared contact leaves the others", () => {
+  const list = [contact("Ann", "ann@example.com", "Aco"), contact("Old", "old@example.com", "Oco")];
+  const removed = dropContactByEmail(list, " Ann@example.com ");
+  assert.equal(removed.removed, 1);
+  assert.deepEqual(removed.contacts.map((item) => item.email), ["old@example.com"]);
+  const missing = dropContactByEmail(removed.contacts, "gone@example.com");
+  assert.equal(missing.removed, 0);
+  assert.equal(missing.contacts.length, 1);
+});
+
+test("each imported file is stored and can be deleted on its own", () => {
+  const oldFile = [contact("Ann", "ann@example.com", "Aco"), contact("Old", "old@example.com", "Oco")];
+  const fresh = [contact("New", "new@example.com", "Nco")];
+  const merged = mergeContactLists(fresh, oldFile);
+  let lists = rememberImportedList(oldFile, [], "old.csv", oldFile);
+  lists = rememberImportedList(merged, lists, "new.csv", fresh);
+  const before = contactListViews(merged, lists);
+  assert.deepEqual(before.map((list) => [list.name, list.count]), [["new.csv", 1], ["old.csv", 2]]);
+  const dropped = dropContactByEmail(merged, "old@example.com");
+  lists = syncContactLists(dropped.contacts, dropEmailFromContactLists(lists, "old@example.com"));
+  assert.deepEqual(contactListViews(dropped.contacts, lists).map((list) => [list.name, list.count]), [["new.csv", 1], ["old.csv", 1]]);
+  const removed = deleteContactList(dropped.contacts, lists, before[0].id);
+  assert.equal(removed.removed, 1);
+  assert.deepEqual(removed.contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(contactListViews(removed.contacts, removed.lists).map((list) => list.name), ["old.csv"]);
 });
 
 test("placeholders and html escaping", () => {
@@ -1168,20 +1211,37 @@ test("today's send count starts over on the next day", () => {
   assert.equal(sentTodayCount(data, "a:0", now), 0);
 });
 
+test("a client email scheduled for tomorrow counts on that day", () => {
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 30).getTime();
+  const data = {};
+  assert.equal(rememberScheduledSend(data, "1:0", tomorrow), 1);
+  assert.equal(rememberScheduledSend(data, "1:0", tomorrow), 2);
+  assert.equal(recordKindSend(data, "campaign", "ada@gmail.com", tomorrow), 1);
+  assert.equal(recordKindSend(data, "campaign", "ada@gmail.com", tomorrow), 2);
+  assert.equal(sentTodayCount(data, "1:0", now.getTime()), 0);
+  assert.equal(contactsSentToday(data, "ada@gmail.com", now.getTime()), 0);
+  assert.equal(contactsSentToday(data, "ada@gmail.com", tomorrow), 2);
+  assert.equal(data.scheduledSent[localDayKey(tomorrow)]["1:0"], 2);
+  assert.equal(rememberScheduledSend(data, "1:0", now.getTime()), 1);
+  assert.equal(sentTodayCount(data, "1:0", now.getTime()), 1);
+  assert.equal(data.scheduledSent[localDayKey(now.getTime())], undefined);
+});
+
 test("follow-up and warm-up keep a send count for each Gmail on each date", () => {
   const data = {};
   const day = Date.parse("2026-11-18T12:00:00");
   const next = Date.parse("2026-11-19T12:00:00");
-  assert.equal(recordKindSend(data, "followup", "Ada@Gmail.com", day, { selectedDate: "2026-11-10" }), 1);
-  assert.equal(recordKindSend(data, "followup", "ada@gmail.com", day, { selectedDate: "2026-11-10" }), 2);
+  assert.equal(recordKindSend(data, "followup", "Ada@Gmail.com", day, { from: "2026-11-01", to: "2026-11-10" }), 1);
+  assert.equal(recordKindSend(data, "followup", "ada@gmail.com", day, { from: "2026-11-01", to: "2026-11-10" }), 2);
   assert.equal(recordKindSend(data, "followup", "ada@gmail.com", next, { selectedDate: "2026-11-12" }), 1);
   assert.equal(recordKindSend(data, "warmup", "ada@gmail.com", day), 1);
   assert.equal(recordKindSend(data, "peer-warmup", "ada@gmail.com", day, { reply: true }), 1);
   assert.equal(recordKindSend(data, "campaign", "ada@gmail.com", day), 1);
   assert.equal(recordKindSend(data, "followup", "", day), 0);
   assert.deepEqual(data.sendLog.followup["ada@gmail.com"], {
-    "2026-11-12|2026-11-19": 1,
-    "2026-11-10|2026-11-18": 2,
+    "2026-11-12|2026-11-12|2026-11-19": 1,
+    "2026-11-01|2026-11-10|2026-11-18": 2,
   });
   assert.deepEqual(data.sendLog.warmup["ada@gmail.com"], { sent: 1, replies: 1 });
   assert.deepEqual(data.sendLog.contacts["ada@gmail.com"], { "2026-11-18": 1 });
@@ -1197,7 +1257,7 @@ test("follow-up and warm-up keep a send count for each Gmail on each date", () =
   store.save();
   const again = new Store(file);
   assert.deepEqual(again.data.sendLog.warmup["ada@gmail.com"], { sent: 5, replies: 0 });
-  assert.equal(again.data.sendLog.followup["ada@gmail.com"]["|2026-11-16"], 4);
+  assert.equal(again.data.sendLog.followup["ada@gmail.com"]["||2026-11-16"], 4);
   assert.equal(again.data.sendLog.followup.junk, undefined);
   assert.equal(again.data.sendLog.peer, undefined);
 });
@@ -1252,6 +1312,31 @@ test("each Gmail sends only its own contacts, at that account's time", async () 
   assert.equal(runner.campaign.status, "done");
   assert.equal(runner.campaign.sentTotal, 3);
   assert.deepEqual(released, []);
+});
+
+test("a sent contact is removed from that Gmail's own list", async () => {
+  const now = Date.now() - 10000;
+  const { runner, sent, store } = buildRunner();
+  store.data.accountPrefs = {
+    "a:0": {
+      contacts: [contact("Ann", "ann@example.com", "Aco"), contact("Cay", "cay@example.com", "Cco")],
+      contactFileName: "clients.xlsx",
+    },
+  };
+  runner.start(createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    accounts: [{
+      ...account("a", "Alpha", "Ada", 1),
+      contacts: [contact("Ann", "ann@example.com", "Aco"), contact("Cay", "cay@example.com", "Cco")],
+      sendAt: now,
+    }],
+  }, now));
+  await runner.loopPromise;
+  assert.deepEqual(sent.map((item) => item.contact.email), ["ann@example.com"]);
+  assert.deepEqual(store.data.accountPrefs["a:0"].contacts.map((item) => item.email), ["cay@example.com"]);
+  assert.equal(store.data.accountPrefs["a:0"].contactFileName, "clients.xlsx");
 });
 
 test("a Gmail stops at its max and does not send another account's contacts", async () => {
@@ -2853,7 +2938,7 @@ test("a gmail warm-up repeats the send and reply period", async () => {
   assert.equal(runner.store.data.gmailConnections.length, 6);
 });
 
-test("one period sends at most 3 warm-up emails to the same Gmail", async () => {
+test("a sender still emails the only new Gmail after it already has 2 this period", async () => {
   const people = ["a", "b", "c", "d", "e"].map((id, index) => ({
     ...account(id, `Box ${index}`, id.toUpperCase()),
     email: `${id}@gmail.com`,
@@ -2868,17 +2953,15 @@ test("one period sends at most 3 warm-up emails to the same Gmail", async () => 
   ];
   assert.equal(nextPeer(people, 0, links).email, "e@gmail.com");
   assert.equal(nextPeer(people, 3, links, {
-    receiveLimit: 3,
+    receiveLimit: 2,
     deliveries: [
-      { toEmail: "e@gmail.com" },
       { toEmail: "e@gmail.com" },
       { toEmail: "e@gmail.com" },
     ],
   }), null);
   assert.equal(nextPeer(people, 0, [], {
-    receiveLimit: 3,
+    receiveLimit: 2,
     deliveries: [
-      { toEmail: "b@gmail.com" },
       { toEmail: "b@gmail.com" },
       { toEmail: "b@gmail.com" },
     ],
@@ -2925,14 +3008,15 @@ test("one period sends at most 3 warm-up emails to the same Gmail", async () => 
     "a@gmail.com:e@gmail.com",
     "b@gmail.com:e@gmail.com",
     "c@gmail.com:e@gmail.com",
+    "d@gmail.com:e@gmail.com",
     "e@gmail.com:a@gmail.com",
   ]);
   const received = sent.filter((item) => item.endsWith(":e@gmail.com"));
-  assert.equal(received.length, 3);
-  assert.match(logs.join(" "), /already has 3 warm-up emails/);
+  assert.equal(received.length, 4);
+  assert.match(logs.join(" "), /already has 2 warm-up emails/);
 });
 
-test("a sender emails another Gmail when the next one already has 3 this period", async () => {
+test("a sender emails another Gmail when the next one already has 2 this period", async () => {
   const people = ["a", "b", "c", "d", "e", "f"].map((id) => ({
     ...account(id, `Box ${id}`, id.toUpperCase()),
     email: `${id}@gmail.com`,
@@ -2946,9 +3030,8 @@ test("a sender emails another Gmail when the next one already has 3 this period"
     "f@gmail.com|c@gmail.com",
   ];
   assert.equal(nextPeer(people, 5, links, {
-    receiveLimit: 3,
+    receiveLimit: 2,
     deliveries: [
-      { toEmail: "d@gmail.com" },
       { toEmail: "d@gmail.com" },
       { toEmail: "d@gmail.com" },
       { toEmail: "e@gmail.com" },
@@ -2993,13 +3076,68 @@ test("a sender emails another Gmail when the next one already has 3 this period"
   assert.deepEqual(sent, [
     "a@gmail.com:d@gmail.com",
     "b@gmail.com:d@gmail.com",
-    "c@gmail.com:d@gmail.com",
+    "c@gmail.com:e@gmail.com",
     "d@gmail.com:e@gmail.com",
     "e@gmail.com:f@gmail.com",
-    "f@gmail.com:e@gmail.com",
+    "f@gmail.com:d@gmail.com",
   ]);
   assert.equal(sent.filter((item) => item.endsWith(":d@gmail.com")).length, 3);
-  assert.equal(sent.some((item) => item.startsWith("f@gmail.com:")), true);
+  assert.equal(sent.includes("c@gmail.com:e@gmail.com"), true);
+});
+
+test("every selected Gmail sends even when it is already connected", async () => {
+  const people = ["a", "b", "c"].map((id) => ({
+    ...account(id, `Box ${id}`, id.toUpperCase()),
+    email: `${id}@gmail.com`,
+  }));
+  const links = [
+    "a@gmail.com|b@gmail.com",
+    "a@gmail.com|c@gmail.com",
+    "b@gmail.com|c@gmail.com",
+  ];
+  assert.equal(peerForSend(people, 0, links, { receiveLimit: 2, deliveries: [] }).reason, "already-connected");
+  assert.equal(peerForSend(people, 0, links, { receiveLimit: 2, deliveries: [] }).peer.email, "b@gmail.com");
+
+  const sent = [];
+  const runner = new CampaignRunner({
+    getMorelogin: () => ({
+      async ensureDebugPort() {
+        return "port";
+      },
+      async releaseProfile() {
+        return true;
+      },
+    }),
+    gmail: {
+      async sendGmail(request) {
+        sent.push(`${request.fromEmail}:${request.contact.email}`);
+      },
+      async replyAllWarmupThreads(request) {
+        return {
+          replied: (request.threads || []).map((thread) => ({
+            fromEmail: thread.fromEmail,
+            subject: thread.subject,
+            folder: "inbox",
+          })),
+        };
+      },
+    },
+    store: memoryStore(),
+    sleep: async () => true,
+  });
+  runner.start(createPeerWarmupCampaign({
+    intervalSeconds: 3,
+    periods: 1,
+    accounts: people,
+    connections: links,
+  }));
+  await runner.loopPromise;
+  assert.equal(runner.campaign.status, "done");
+  assert.deepEqual(sent, [
+    "a@gmail.com:b@gmail.com",
+    "b@gmail.com:c@gmail.com",
+    "c@gmail.com:a@gmail.com",
+  ]);
 });
 
 test("a mailbox replies to every warm-up email received in the period", async () => {
@@ -3143,7 +3281,8 @@ test("warm-up screen exposes the business inbox fields", () => {
   assert.equal(renderer.includes("Today sent :"), true);
   assert.equal(renderer.includes("total sent"), true);
   assert.equal(renderer.includes("total reply"), true);
-  assert.equal(renderer.includes("Selected date"), true);
+  assert.equal(renderer.includes("From date"), true);
+  assert.equal(renderer.includes("To date"), true);
   assert.equal(renderer.includes("Send date"), true);
   assert.equal(renderer.includes("send-log-open"), true);
   assert.equal(renderer.includes("saveWarmupDraft"), true);
@@ -3239,6 +3378,106 @@ test("follow-up templates replace {sender} and search sent mail by day", () => {
   }).join(" "), "The end date must be on or after the start date.");
 });
 
+test("a scheduled follow-up uses the chosen gap plus or minus 3 minutes", () => {
+  const base = new Date(2026, 11, 9, 8, 0).getTime();
+  assert.equal(parseScheduleLocal("2026-12-09", "08:00"), base);
+  assert.equal(parseScheduleLocal("2026-12-09", "08:00:00"), base);
+  assert.equal(parseScheduleLocal("2026-13-09", "08:00"), 0);
+  assert.equal(scheduleJitterMinutes(0), -3);
+  assert.equal(scheduleJitterMinutes(3 / 7), 0);
+  assert.equal(scheduleJitterMinutes(0.999), 3);
+  assert.equal(nextFollowupScheduleAt(base, 5, 0), base + 2 * 60 * 1000);
+  assert.equal(nextFollowupScheduleAt(base, 5, 0.999), base + 8 * 60 * 1000);
+  assert.equal(nextFollowupScheduleAt(base, 3, 0), base + 60 * 1000);
+  assert.equal(formatScheduleLabel(base), "Dec 9, 2026, 8:00 AM");
+  assert.deepEqual(gmailScheduleFieldText(new Date(2026, 11, 8, 17, 57).getTime(), "", ""), {
+    dateText: "Dec 8, 2026",
+    timeText: "5:57 PM",
+  });
+  assert.deepEqual(gmailScheduleFieldText(new Date(2026, 11, 8, 17, 57).getTime(), "2026-12-08", "17:57"), {
+    dateText: "2026-12-08",
+    timeText: "17:57",
+  });
+  assert.deepEqual(gmailScheduleFieldText(new Date(2026, 11, 10, 2, 0).getTime(), "10 Dec 2026", "02:00"), {
+    dateText: "10 Dec 2026",
+    timeText: "02:00",
+  });
+  const scheduleReady = {
+    accounts: [{ email: "a@gmail.com", senderName: "Ada", limit: 10, envName: "Alpha" }],
+    date: "2026-12-01",
+    body: "Hello",
+    intervalSeconds: 30,
+    schedule: true,
+    scheduleGapMinutes: 5,
+    now: base,
+  };
+  assert.deepEqual(validateFollowupInput(scheduleReady), []);
+  const followupHtml = fs.readFileSync(path.join(__dirname, "..", "renderer", "index.html"), "utf8");
+  assert.equal(followupHtml.includes('id="followup-start"'), true);
+  assert.equal(followupHtml.includes('id="followup-schedule"'), false);
+  assert.equal(followupHtml.includes("Scheduled follow-up"), false);
+  const renderer = fs.readFileSync(path.join(__dirname, "..", "renderer", "renderer.js"), "utf8");
+  assert.equal(renderer.includes("startScheduledFollowup"), false);
+});
+
+test("scheduled client sending keeps the chosen time and gap", () => {
+  const soon = Date.now() + 5 * 60 * 1000;
+  const later = soon + 60 * 60 * 1000;
+  const input = {
+    contacts: [{ name: "Ann", email: "ann@example.com", company: "Aco" }],
+    accounts: [
+      { ...account("a", "Alpha", "Ada", 10), gmailSchedule: true, gmailScheduleAt: soon, scheduleGapMinutes: 8 },
+      { ...account("b", "Beta", "Bea", 10), gmailSchedule: true, gmailScheduleAt: later, scheduleGapMinutes: 6 },
+    ],
+    intervalSeconds: 30,
+    betweenAccountSeconds: 10,
+    startDelaySeconds: 0,
+    now: Date.now(),
+  };
+  assert.deepEqual(validateCampaignInput(input), []);
+  const past = {
+    ...input,
+    accounts: input.accounts.map((item, index) => index === 0 ? { ...item, gmailScheduleAt: Date.now() - 1000 } : item),
+  };
+  assert.match(validateCampaignInput(past).join(" "), /at least 1 minute/);
+  const tight = {
+    ...input,
+    accounts: input.accounts.map((item, index) => index === 1 ? { ...item, scheduleGapMinutes: 1 } : item),
+  };
+  assert.match(validateCampaignInput(tight).join(" "), /between 3 and 180/);
+  const campaign = createCampaign(input);
+  assert.equal(campaign.gmailScheduleAt > 0, true);
+  assert.equal(campaign.accounts[0].gmailScheduleAt, soon);
+  assert.equal(campaign.accounts[0].scheduleGapMinutes, 8);
+  assert.equal(campaign.accounts[1].gmailScheduleAt, later);
+  assert.equal(campaign.accounts[1].scheduleGapMinutes, 6);
+  const scheduledJob = createCampaign({ ...input, kind: "schedule" });
+  assert.equal(scheduledJob.kind, "schedule");
+  assert.equal(scheduledJob.accounts[0].gmailScheduleAt, soon);
+  const raised = createCampaign({
+    ...input,
+    kind: "schedule",
+    dailySent: { "a@gmail.com": 20, "b@gmail.com": 20 },
+    accounts: input.accounts.map((item) => ({
+      ...item,
+      limit: 30,
+      limitByTab: { contacts: 20, schedule: 30 },
+    })),
+  });
+  assert.equal(raised.accounts[0].limit, 10);
+  assert.equal(raised.accounts[1].limit, 10);
+  const html = fs.readFileSync(path.join(__dirname, "..", "renderer", "index.html"), "utf8");
+  const schedulePane = html.slice(html.indexOf('id="pane-schedule"'), html.indexOf('id="pane-contacts"'));
+  assert.equal(schedulePane.includes("Scheduled sending"), true);
+  assert.equal(schedulePane.includes('id="send-schedule-list"'), true);
+  assert.equal(schedulePane.includes('id="schedule-gmail-offset"'), true);
+  assert.equal(schedulePane.includes('id="schedule-per-gmail"'), true);
+  assert.equal(html.includes('id="job-schedule"'), true);
+  assert.equal(html.includes('id="send-schedule"'), true);
+  const renderer = fs.readFileSync(path.join(__dirname, "..", "renderer", "renderer.js"), "utf8");
+  assert.equal(renderer.includes("renderSendScheduleList"), true);
+});
+
 test("each job keeps its own max and gmail warm-up does not use it", async () => {
   const shared = mergeAccountPref({}, {
     selected: true,
@@ -3247,7 +3486,7 @@ test("each job keeps its own max and gmail warm-up does not use it", async () =>
     email: "ada@gmail.com",
   }, 20);
   assert.equal(shared.limit, 20);
-  assert.deepEqual(shared.limitByTab, { warmup: 20, contacts: 20, followup: 20, analyse: 20 });
+  assert.deepEqual(shared.limitByTab, { warmup: 20, contacts: 20, followup: 20, analyse: 20, schedule: 20 });
   const contacts = mergeAccountPref(shared, {
     selected: true,
     senderName: "Ada",
@@ -3737,8 +3976,8 @@ test("follow-up replies only to one-message sent threads", async () => {
   assert.equal(calls[2].limit, 1);
   assert.equal(calls[2].bodyText, "Hello Ada");
   assert.equal(campaignView(runner.campaign).kind, "followup");
-  assert.equal(runner.store.data.sendLog.followup["a@gmail.com"][`2026-11-10|${localDayKey()}`], 2);
-  assert.equal(runner.store.data.sendLog.followup["b@gmail.com"][`2026-11-10|${localDayKey()}`], 1);
+  assert.equal(runner.store.data.sendLog.followup["a@gmail.com"][`2026-11-10|2026-11-10|${localDayKey()}`], 2);
+  assert.equal(runner.store.data.sendLog.followup["b@gmail.com"][`2026-11-10|2026-11-10|${localDayKey()}`], 1);
   assert.deepEqual(runner.store.data.sendLog.warmup, {});
   assert.deepEqual(runner.store.data.sendLog.contacts, {});
 
