@@ -20,6 +20,8 @@ const state = {
     useCustomWarmupIndex: false,
     warmupIndex: "",
     browserSource: "morelogin",
+    scheduleSharedSource: "contacts",
+    scheduleSendCount: 20,
   },
   settingsLoaded: false,
   warmup: {
@@ -49,12 +51,15 @@ const state = {
   },
   contacts: [],
   contactLists: [],
+  scheduleContacts: [],
+  scheduleContactLists: [],
   clients: {},
   history: null,
   profiles: [],
   hiddenProfiles: [],
   prefs: {},
   cvs: {},
+  countries: {},
   senderNames: {},
   gmailStatus: {},
   connections: [],
@@ -255,10 +260,13 @@ function applySnapshot(snapshot) {
   state.analysis = snapshot.analysis || state.analysis;
   state.contacts = snapshot.contacts || [];
   state.contactLists = Array.isArray(snapshot.contactLists) ? snapshot.contactLists : [];
+  state.scheduleContacts = Array.isArray(snapshot.scheduleContacts) ? snapshot.scheduleContacts : [];
+  state.scheduleContactLists = Array.isArray(snapshot.scheduleContactLists) ? snapshot.scheduleContactLists : [];
   state.clients = snapshot.clients || {};
   state.history = snapshot.history || null;
   state.prefs = snapshot.prefs || {};
   state.cvs = snapshot.cvs && typeof snapshot.cvs === "object" ? snapshot.cvs : {};
+  state.countries = snapshot.countries && typeof snapshot.countries === "object" ? snapshot.countries : {};
   state.senderNames = snapshot.senderNames || {};
   state.sentToday = snapshot.sentToday || null;
   state.scheduledSent = snapshot.scheduledSent || null;
@@ -363,6 +371,8 @@ function onEvent(event) {
     rememberCampaigns(event.campaigns, event.campaign, event.kind);
     if (event.contacts) state.contacts = event.contacts;
     if (Array.isArray(event.contactLists)) state.contactLists = event.contactLists;
+    if (Array.isArray(event.scheduleContacts)) state.scheduleContacts = event.scheduleContacts;
+    if (Array.isArray(event.scheduleContactLists)) state.scheduleContactLists = event.scheduleContactLists;
     if (event.prefs && typeof event.prefs === "object") {
       state.prefs = event.prefs;
       document.querySelectorAll(".gmail-row").forEach((row) => paintAccountContacts(row));
@@ -516,7 +526,27 @@ function bindStaticEvents() {
     if (!document.getElementById("connections-modal").hidden) closeConnections();
   });
   document.getElementById("import-contacts").addEventListener("click", importContacts);
+  document.getElementById("export-contacts").addEventListener("click", exportContacts);
   document.getElementById("clear-contacts").addEventListener("click", clearContacts);
+  document.getElementById("schedule-import-contacts").addEventListener("click", () => importContacts("schedule"));
+  document.getElementById("schedule-export-contacts").addEventListener("click", () => exportContacts("schedule"));
+  document.getElementById("schedule-clear-contacts").addEventListener("click", () => clearContacts("schedule"));
+  document.getElementById("schedule-contact-search").addEventListener("input", () => {
+    renderScheduleShared();
+    syncButtons();
+  });
+  document.getElementById("schedule-source-schedule").addEventListener("click", () => setScheduleSharedSource("schedule"));
+  document.getElementById("schedule-source-contacts").addEventListener("click", () => setScheduleSharedSource("contacts"));
+  const scheduleCount = document.getElementById("schedule-send-count");
+  scheduleCount.addEventListener("input", refreshStartButton);
+  scheduleCount.addEventListener("change", () => {
+    state.settings.scheduleSendCount = positiveLimit(scheduleCount.value) || 20;
+    if (!api) return;
+    api.saveSettings({ scheduleSendCount: scheduleCount.value }).then((result) => {
+      if (result?.settings) state.settings = result.settings;
+      if (result && !result.ok) showStatus(result.error || "Could not save that number.", "error");
+    }).catch((error) => showStatus(error.message || String(error), "error"));
+  });
   document.getElementById("shared-contact-search").addEventListener("input", () => {
     renderContacts();
     syncButtons();
@@ -548,7 +578,7 @@ function bindStaticEvents() {
   document.getElementById("start").addEventListener("click", () => startCampaign(false));
   document.getElementById("send-schedule").addEventListener("click", () => startCampaign(true));
   document.getElementById("schedule-apply-all").addEventListener("click", applyScheduleToAll);
-  ["schedule-apply-date", "schedule-apply-time", "schedule-apply-gap", "schedule-gmail-offset"].forEach((id) => {
+  ["schedule-apply-date", "schedule-apply-time", "schedule-apply-end-date", "schedule-apply-end-time"].forEach((id) => {
     document.getElementById(id).addEventListener("input", () => {
       const box = document.getElementById("send-schedule-list");
       if (box) box.dataset.keys = "";
@@ -587,9 +617,6 @@ function bindStaticEvents() {
   ["interval-time", "between-accounts", "default-limit", "email-language"].forEach((id) => {
     document.getElementById(id).addEventListener("input", refreshStartButton);
     document.getElementById(id).addEventListener("change", saveSettingsFromForm);
-  });
-  ["mention-attachment", "warmup-mention-attachment"].forEach((id) => {
-    document.getElementById(id).addEventListener("change", onMentionAttachmentChange);
   });
   ["use-custom-templates", "use-custom-templates-warmup", "use-custom-templates-peer"].forEach((id) => {
     document.getElementById(id).addEventListener("change", onCustomTemplateToggle);
@@ -718,8 +745,8 @@ function readSettingsForm() {
     intervalSeconds: document.getElementById("interval-time").value,
     betweenAccountSeconds: document.getElementById("between-accounts").value,
     defaultLimit: document.getElementById("default-limit").value,
+    scheduleSendCount: document.getElementById("schedule-send-count")?.value,
     limitTab: currentTab(),
-    mentionAttachment: document.getElementById("mention-attachment").checked,
     browserSource: browserSource(),
     ...customTemplatePayload(),
   };
@@ -731,11 +758,9 @@ function fillSettings() {
   setIfIdle("api-token", settings.apiToken || "");
   setIfIdle("email-language", settings.language || "en");
   setIfIdle("interval-time", String(settings.intervalSeconds));
+  setIfIdle("schedule-send-count", String(settings.scheduleSendCount || 20));
   setIfIdle("between-accounts", String(settings.betweenAccountSeconds ?? 10));
   syncLimitChrome();
-  const mentionAttachment = settings.mentionAttachment !== false;
-  setChecked("mention-attachment", mentionAttachment);
-  setChecked("warmup-mention-attachment", mentionAttachment);
   setCustomTemplateChecks(settings.useCustomTemplates === true);
   setChecked("use-custom-replies", settings.useCustomReplies === true);
   setChecked("use-custom-followups", settings.useCustomFollowups === true);
@@ -773,6 +798,7 @@ function fillSettings() {
   setIfIdle("analyse-limit", String(analysis.limit || 40));
   renderWarmupList();
   renderAnalysis();
+  paintScheduleSource();
 }
 
 function warmupBusinesses() {
@@ -1084,19 +1110,6 @@ function setChecked(id, checked) {
   const field = document.getElementById(id);
   if (!field || document.activeElement === field) return;
   field.checked = Boolean(checked);
-}
-
-function onMentionAttachmentChange(event) {
-  const checked = event.target.checked;
-  document.getElementById("mention-attachment").checked = checked;
-  document.getElementById("warmup-mention-attachment").checked = checked;
-  document.querySelectorAll(".gmail-row").forEach((row) => {
-    const box = row.querySelector(".mention-attachment");
-    if (box) box.checked = checked;
-    paintResumeAlert(row);
-    rememberRow(row);
-  });
-  saveSettingsFromForm();
 }
 
 function customTemplatePayload() {
@@ -1817,88 +1830,150 @@ async function runProfileAction(busy, action) {
   }
 }
 
-async function importContacts() {
+function sharedListName(list) {
+  return list === "schedule" ? "schedule" : "contacts";
+}
+
+function applySharedListResult(result, list) {
+  if (!result) return;
+  if (sharedListName(list) === "schedule") {
+    if (Array.isArray(result.contacts)) state.scheduleContacts = result.contacts;
+    if (Array.isArray(result.contactLists)) state.scheduleContactLists = result.contactLists;
+  } else {
+    if (Array.isArray(result.contacts)) state.contacts = result.contacts;
+    if (Array.isArray(result.contactLists)) state.contactLists = result.contactLists;
+  }
+  if (Array.isArray(result.scheduleContacts)) state.scheduleContacts = result.scheduleContacts;
+  if (Array.isArray(result.scheduleContactLists)) state.scheduleContactLists = result.scheduleContactLists;
+  renderContacts();
+}
+
+function sharedListCount(list) {
+  const rows = sharedListName(list) === "schedule" ? state.scheduleContacts : state.contacts;
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+async function importContacts(list) {
   if (!api) {
     showStatus("Import a contact list after you start the desktop app.", "error");
     return;
   }
+  const which = sharedListName(list);
   state.busy = "import";
   syncButtons();
   try {
-    const result = await api.importContacts();
+    const result = await api.importContacts({ list: which });
     if (!result || result.canceled) return;
     if (!result.ok) {
       showStatus(result.error, "error");
       return;
     }
-    state.contacts = result.contacts;
-    if (Array.isArray(result.contactLists)) state.contactLists = result.contactLists;
-    renderContacts();
+    applySharedListResult(result, which);
     const skipped = result.skipped ? ` ${result.skipped} invalid rows were skipped.` : "";
-    const total = Number(result.total) || result.contacts.length;
-    showStatus(`Imported ${result.count} contacts in front of the shared list. ${total} shared contacts now.${skipped}`, "success");
+    const alreadySent = Number(result.alreadySent) || 0;
+    const sentNote = alreadySent
+      ? ` ${alreadySent} already sent ${alreadySent === 1 ? "was" : "were"} left out.`
+      : "";
+    const alreadyOnOther = Number(result.alreadyOnOther) || 0;
+    const otherName = result.otherList === "schedule" ? "schedule list" : "contacts list";
+    const listedNote = alreadyOnOther
+      ? ` ${alreadyOnOther} already on the ${otherName} ${alreadyOnOther === 1 ? "was" : "were"} left out.`
+      : "";
+    const total = Number(result.total) || sharedListCount(which);
+    const where = which === "schedule" ? "schedule shared list" : "shared list";
+    showStatus(`Imported ${result.count} contacts in front of the ${where}. ${total} contacts now.${sentNote}${listedNote}${skipped}`, "success");
   } finally {
     state.busy = "";
     syncButtons();
   }
 }
 
-async function clearContacts() {
-  if (!state.contacts.length) return;
-  if (!confirm("Remove the shared contact list?")) return;
+async function exportContacts(list) {
   if (!api) {
-    state.contacts = [];
-    state.contactLists = [];
+    showStatus("Export the shared list after you start the desktop app.", "error");
+    return;
+  }
+  const which = sharedListName(list);
+  state.busy = "import";
+  syncButtons();
+  try {
+    const result = await api.exportContacts({ list: which });
+    if (!result || result.canceled) return;
+    if (!result.ok) {
+      showStatus(result.error, "error");
+      return;
+    }
+    const count = Number(result.count) || 0;
+    const noun = count === 1 ? "contact" : "contacts";
+    showStatus(`Exported ${count} shared ${noun}.`, "success");
+  } finally {
+    state.busy = "";
+    syncButtons();
+  }
+}
+
+async function clearContacts(list) {
+  const which = sharedListName(list);
+  if (!sharedListCount(which)) return;
+  const label = which === "schedule" ? "schedule shared list" : "shared contact list";
+  if (!confirm(`Remove the ${label}?`)) return;
+  if (!api) {
+    if (which === "schedule") {
+      state.scheduleContacts = [];
+      state.scheduleContactLists = [];
+    } else {
+      state.contacts = [];
+      state.contactLists = [];
+    }
     renderContacts();
     syncButtons();
     return;
   }
-  const result = await api.clearContacts();
+  const result = await api.clearContacts({ list: which });
   if (!result.ok) {
     showStatus(result.error, "error");
     return;
   }
-  state.contacts = [];
-  state.contactLists = [];
-  renderContacts();
+  applySharedListResult(result, which);
   syncButtons();
 }
 
-async function deleteSharedFile(id, name, count) {
+async function deleteSharedFile(id, name, count, list) {
   const noun = count === 1 ? "contact" : "contacts";
-  if (!confirm(`Delete ${name}? ${count} ${noun} leave the shared list. The other files stay.`)) return;
+  const which = sharedListName(list);
+  const where = which === "schedule" ? "schedule list" : "contacts list";
+  if (!confirm(`Remove ${count} ${noun} from ${name} off the ${where}? The file on your computer stays.`)) return;
   if (!api) return;
-  const result = await api.deleteContactList({ id });
+  const result = await api.deleteContactList({ id, list: which });
   if (!result.ok) {
     showStatus(result.error, "error");
     return;
   }
-  state.contacts = result.contacts || [];
-  state.contactLists = Array.isArray(result.contactLists) ? result.contactLists : [];
-  renderContacts();
+  applySharedListResult(result, which);
   syncButtons();
-  showStatus(`Deleted ${name}. ${state.contacts.length} shared contacts now.`, "success");
+  showStatus(`Removed ${count} ${noun} from the ${where}. ${sharedListCount(which)} contacts now. ${name} is still on your computer.`, "success");
 }
 
-async function deleteSharedContact(email) {
+async function deleteSharedContact(email, list) {
   const address = String(email || "").trim();
   if (!address) return;
   if (!confirm(`Delete ${address} from the shared list?`)) return;
+  const which = sharedListName(list);
   if (!api) {
-    state.contacts = state.contacts.filter((contact) => String(contact.email || "").trim().toLowerCase() !== address.toLowerCase());
+    const drop = (rows) => (rows || []).filter((contact) => String(contact.email || "").trim().toLowerCase() !== address.toLowerCase());
+    if (which === "schedule") state.scheduleContacts = drop(state.scheduleContacts);
+    else state.contacts = drop(state.contacts);
     renderContacts();
     return;
   }
-  const result = await api.deleteContact({ email: address });
+  const result = await api.deleteContact({ email: address, list: which });
   if (!result.ok) {
     showStatus(result.error, "error");
     return;
   }
-  state.contacts = result.contacts || [];
-  if (Array.isArray(result.contactLists)) state.contactLists = result.contactLists;
-  renderContacts();
+  applySharedListResult(result, which);
   syncButtons();
-  showStatus(`Deleted ${address}. ${state.contacts.length} shared contacts now.`, "success");
+  showStatus(`Deleted ${address}. ${sharedListCount(which)} shared contacts now.`, "success");
 }
 
 async function importAccountContacts(row) {
@@ -1979,74 +2054,56 @@ function readSharedSchedule() {
   return {
     date: String(document.getElementById("schedule-apply-date")?.value || "").trim(),
     time: String(document.getElementById("schedule-apply-time")?.value || "").trim(),
-    gap: Math.round(Number(document.getElementById("schedule-apply-gap")?.value) || 0),
-    offset: Math.max(0, Math.round(Number(document.getElementById("schedule-gmail-offset")?.value) || 0)),
+    endDate: String(document.getElementById("schedule-apply-end-date")?.value || "").trim(),
+    endTime: String(document.getElementById("schedule-apply-end-time")?.value || "").trim(),
   };
 }
 
-function scheduleParts(stamp) {
-  const date = new Date(stamp);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return {
-    date: `${date.getFullYear()}-${month}-${day}`,
-    time: `${hours}:${minutes}`,
-  };
+function scheduleWindowMinutes(start, end) {
+  if (!start || !end || end < start) return 0;
+  return Math.floor((end - start) / 60000) + 1;
 }
 
-function sharedChoiceAt(date, time, gap, offset, index) {
-  const base = scheduleStamp(date, time);
-  if (!base || !offset || !index) {
-    return {
-      gmailScheduleDate: date,
-      gmailScheduleTime: time,
-      gmailScheduleGapMinutes: gap,
-    };
-  }
-  const parts = scheduleParts(base + index * offset * 60 * 1000);
+function sharedChoice() {
+  const shared = readSharedSchedule();
   return {
-    gmailScheduleDate: parts.date,
-    gmailScheduleTime: parts.time,
-    gmailScheduleGapMinutes: gap,
+    gmailScheduleDate: shared.date,
+    gmailScheduleTime: shared.time,
+    gmailScheduleEndDate: shared.endDate,
+    gmailScheduleEndTime: shared.endTime,
   };
 }
 
 function writeSharedSchedule(touchRows) {
-  const shared = readSharedSchedule();
-  if (!shared.date || !shared.time) return;
+  const choice = sharedChoice();
+  if (!choice.gmailScheduleDate || !choice.gmailScheduleTime || !choice.gmailScheduleEndDate || !choice.gmailScheduleEndTime) return;
   const selected = collectAccounts().filter((account) => account.selected);
   let changed = false;
-  selected.forEach((account, index) => {
-    const choice = sharedChoiceAt(shared.date, shared.time, shared.gap, shared.offset, index);
+  selected.forEach((account) => {
     const prior = state.prefs[account.key] || {};
     if (
       prior.gmailScheduleDate === choice.gmailScheduleDate
       && prior.gmailScheduleTime === choice.gmailScheduleTime
-      && Number(prior.gmailScheduleGapMinutes) === choice.gmailScheduleGapMinutes
+      && prior.gmailScheduleEndDate === choice.gmailScheduleEndDate
+      && prior.gmailScheduleEndTime === choice.gmailScheduleEndTime
     ) return;
     state.prefs[account.key] = { ...prior, ...choice };
     changed = true;
   });
   if (touchRows) {
-    document.querySelectorAll(".send-schedule-row[data-account-key]").forEach((row, index) => {
-      const choice = sharedChoiceAt(shared.date, shared.time, shared.gap, shared.offset, index);
-      const dateBox = row.querySelector(".send-schedule-date");
-      const timeBox = row.querySelector(".send-schedule-time");
-      const gapBox = row.querySelector(".send-schedule-gap");
-      if (dateBox && dateBox.value !== choice.gmailScheduleDate) {
-        dateBox.value = choice.gmailScheduleDate;
-        changed = true;
-      }
-      if (timeBox && timeBox.value !== choice.gmailScheduleTime) {
-        timeBox.value = choice.gmailScheduleTime;
-        changed = true;
-      }
-      const gapText = choice.gmailScheduleGapMinutes ? String(choice.gmailScheduleGapMinutes) : "";
-      if (gapBox && gapBox.value !== gapText) {
-        gapBox.value = gapText;
-        changed = true;
+    document.querySelectorAll(".send-schedule-row[data-account-key]").forEach((row) => {
+      const pairs = [
+        [".send-schedule-date", choice.gmailScheduleDate],
+        [".send-schedule-time", choice.gmailScheduleTime],
+        [".send-schedule-end-date", choice.gmailScheduleEndDate],
+        [".send-schedule-end-time", choice.gmailScheduleEndTime],
+      ];
+      for (const [selector, value] of pairs) {
+        const box = row.querySelector(selector);
+        if (box && box.value !== value) {
+          box.value = value;
+          changed = true;
+        }
       }
     });
   }
@@ -2061,7 +2118,7 @@ function seedSharedScheduleFields() {
   const prefs = selected.map((account) => state.prefs[account.key] || {});
   const filled = prefs.filter((pref) => pref.gmailScheduleDate && pref.gmailScheduleTime);
   if (!filled.length) return;
-  const signature = (pref) => `${pref.gmailScheduleDate || ""}|${pref.gmailScheduleTime || ""}|${Number(pref.gmailScheduleGapMinutes) || 5}`;
+  const signature = (pref) => `${pref.gmailScheduleDate || ""}|${pref.gmailScheduleTime || ""}|${pref.gmailScheduleEndDate || ""}|${pref.gmailScheduleEndTime || ""}`;
   const mixed = prefs.some((pref) => signature(pref) !== signature(prefs[0]));
   if (mixed) {
     const perBox = document.getElementById("schedule-per-gmail");
@@ -2071,17 +2128,19 @@ function seedSharedScheduleFields() {
   const pref = filled[0];
   dateBox.value = pref.gmailScheduleDate;
   const timeBox = document.getElementById("schedule-apply-time");
-  const gapBox = document.getElementById("schedule-apply-gap");
+  const endDateBox = document.getElementById("schedule-apply-end-date");
+  const endTimeBox = document.getElementById("schedule-apply-end-time");
   if (timeBox) timeBox.value = pref.gmailScheduleTime;
-  if (gapBox && !gapBox.value) gapBox.value = String(Number(pref.gmailScheduleGapMinutes) || 5);
+  if (endDateBox && !endDateBox.value) endDateBox.value = pref.gmailScheduleEndDate || "";
+  if (endTimeBox && !endTimeBox.value) endTimeBox.value = pref.gmailScheduleEndTime || "";
 }
 
 function scheduleChoices() {
   const choices = new Map();
   if (!schedulePerGmail()) {
-    const shared = readSharedSchedule();
-    collectAccounts().filter((account) => account.selected).forEach((account, index) => {
-      choices.set(account.key, sharedChoiceAt(shared.date, shared.time, shared.gap, shared.offset, index));
+    const choice = sharedChoice();
+    collectAccounts().filter((account) => account.selected).forEach((account) => {
+      choices.set(account.key, choice);
     });
     return choices;
   }
@@ -2089,7 +2148,8 @@ function scheduleChoices() {
     choices.set(row.dataset.accountKey, {
       gmailScheduleDate: String(row.querySelector(".send-schedule-date")?.value || "").trim(),
       gmailScheduleTime: String(row.querySelector(".send-schedule-time")?.value || "").trim(),
-      gmailScheduleGapMinutes: Math.round(Number(row.querySelector(".send-schedule-gap")?.value) || 0),
+      gmailScheduleEndDate: String(row.querySelector(".send-schedule-end-date")?.value || "").trim(),
+      gmailScheduleEndTime: String(row.querySelector(".send-schedule-end-time")?.value || "").trim(),
     });
   });
   return choices;
@@ -2108,17 +2168,79 @@ function clientsSentToday(account) {
   return row ? row[1] : 0;
 }
 
+function clientsSentOnDay(account, day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return 0;
+  const row = contactRowsFor(account?.email, account?.key).find(([key]) => key === day);
+  return row ? row[1] : 0;
+}
+
+function scheduleSendCount() {
+  const parsed = positiveLimit(document.getElementById("schedule-send-count")?.value);
+  return parsed || positiveLimit(state.settings.scheduleSendCount) || 20;
+}
+
+function scheduleTargetDay(account) {
+  if (schedulePerGmail()) {
+    const key = window.CSS && CSS.escape ? CSS.escape(String(account?.key || "")) : String(account?.key || "");
+    const row = document.querySelector(`.send-schedule-row[data-account-key="${key}"]`);
+    return String(row?.querySelector(".send-schedule-date")?.value || "").trim();
+  }
+  return String(document.getElementById("schedule-apply-date")?.value || "").trim();
+}
+
+function scheduleSharedSource() {
+  return state.settings.scheduleSharedSource === "schedule" ? "schedule" : "contacts";
+}
+
+function scheduleSharedContacts() {
+  return scheduleSharedSource() === "schedule" ? (state.scheduleContacts || []) : (state.contacts || []);
+}
+
+function paintScheduleSource() {
+  const usingSchedule = scheduleSharedSource() === "schedule";
+  const scheduleButton = document.getElementById("schedule-source-schedule");
+  const contactsButton = document.getElementById("schedule-source-contacts");
+  if (scheduleButton) scheduleButton.setAttribute("aria-selected", usingSchedule ? "true" : "false");
+  if (contactsButton) contactsButton.setAttribute("aria-selected", usingSchedule ? "false" : "true");
+  const note = document.getElementById("schedule-source-note");
+  if (!note) return;
+  const count = scheduleSharedContacts().length;
+  const noun = count === 1 ? "contact" : "contacts";
+  note.textContent = usingSchedule
+    ? `Scheduling uses this list. ${count} ${noun}, from the front.`
+    : `Scheduling uses the Contacts shared list. ${count} ${noun}, from the front.`;
+}
+
+async function setScheduleSharedSource(source) {
+  const next = source === "schedule" ? "schedule" : "contacts";
+  state.settings.scheduleSharedSource = next;
+  paintScheduleSource();
+  refreshStartButton();
+  if (!api) return;
+  try {
+    const result = await api.saveSettings({ scheduleSharedSource: next });
+    if (result?.settings) state.settings = result.settings;
+    if (!result?.ok) showStatus(result?.error || "Could not save that choice.", "error");
+  } catch (error) {
+    showStatus(error.message || String(error), "error");
+  }
+  paintScheduleSource();
+  refreshStartButton();
+}
+
 function schedulePlan(selected) {
   const plans = (selected || []).map((account) => {
     const pref = state.prefs[account.key] || {};
     const own = Array.isArray(pref.contacts) ? pref.contacts : [];
-    const max = limitForTab(pref, "schedule", state.settings.defaultLimit || 20);
-    const sent = clientsSentToday(account);
+    const max = scheduleSendCount();
+    const day = scheduleTargetDay(account);
+    const sent = clientsSentOnDay(account, day);
     return {
       account,
       own,
       max,
       sent,
+      day,
       remaining: Math.max(0, max - sent),
       shared: 0,
     };
@@ -2132,7 +2254,7 @@ function schedulePlan(selected) {
   }
   const available = [];
   const seen = new Set();
-  for (const contact of state.contacts || []) {
+  for (const contact of scheduleSharedContacts()) {
     const key = String(contact?.email || "").trim().toLowerCase();
     if (!key || owned.has(key) || seen.has(key)) continue;
     seen.add(key);
@@ -2156,7 +2278,7 @@ function schedulePlan(selected) {
   const counts = new Map();
   for (const plan of plans) {
     const count = plan.own.length ? Math.min(plan.own.length, plan.remaining) : plan.shared;
-    counts.set(plan.account.key, { count, max: plan.max, sent: plan.sent, remaining: plan.remaining });
+    counts.set(plan.account.key, { count, max: plan.max, sent: plan.sent, day: plan.day, remaining: plan.remaining });
   }
   return counts;
 }
@@ -2165,35 +2287,49 @@ function scheduleClock(stamp) {
   return new Date(stamp).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-function scheduleAssignmentState(name, date, time, gap, plan) {
+function scheduleAssignmentState(name, date, time, endDate, endTime, plan) {
   const when = scheduleStamp(date, time);
+  const end = scheduleStamp(endDate, endTime);
   const count = Number(plan?.count) || 0;
-  if (!date || !time) {
-    return { invalid: true, reason: `${name} needs a date and time.`, preview: "Choose a date and time. Gmail uses that account's timezone." };
+  if (!date || !time || !endDate || !endTime) {
+    return { invalid: true, reason: `${name} needs a start and an end.`, preview: "Choose a start and an end. Gmail uses that account's timezone." };
+  }
+  if (end < when) {
+    return { invalid: true, reason: `${name} needs an end after the start.`, preview: "The end is before the start." };
   }
   if (when < Date.now() + 60 * 1000) {
-    return { invalid: true, reason: `${name} needs a time at least 1 minute from now.`, preview: "That time is less than 1 minute from now. Gmail uses that account's timezone." };
+    return { invalid: true, reason: `${name} needs a start at least 1 minute from now.`, preview: "That start is less than 1 minute from now. Gmail uses that account's timezone." };
   }
-  if (gap < 3 || gap > 180) {
-    return { invalid: true, reason: `${name} needs minutes between 3 and 180.`, preview: "Minutes between emails must be from 3 to 180, give or take 3." };
+  const minutes = scheduleWindowMinutes(when, end);
+  const needed = count <= 1 ? 1 : (count - 1) * 10 + 1;
+  if (minutes < needed) {
+    const minuteLabel = minutes === 1 ? "1 minute" : `${minutes} minutes`;
+    const emailLabel = count === 1 ? "1 email" : `${count} emails`;
+    return {
+      invalid: true,
+      reason: `${name} has ${emailLabel}. Each email on one Gmail needs at least 10 minutes after the one before it, and this window is ${minuteLabel}. Make the end later.`,
+      preview: `The window is ${minuteLabel}. This Gmail has ${emailLabel}, and each one needs 10 minutes after the last.`,
+    };
   }
   if (count < 1) {
     const sent = Number(plan?.sent) || 0;
     const max = Number(plan?.max) || 0;
+    const day = formatLogDay(plan?.day) || "that date";
     const preview = sent >= max && max > 0
-      ? `Already sent ${sent} today. Max is ${max}.`
+      ? `Already ${sent} on ${day}. This number is ${max}.`
       : "No contacts left for this Gmail.";
     const reason = sent >= max && max > 0
-      ? `${name} already sent ${sent} today. Max is ${max}.`
+      ? `${name} already has ${sent} on ${day}. This number is ${max}.`
       : `${name} has no contacts left to schedule.`;
     return { invalid: false, reason, preview };
   }
-  const first = scheduleClock(when);
-  const last = scheduleClock(when + Math.max(0, count - 1) * gap * 60 * 1000);
   const noun = count === 1 ? "1 email" : `${count} emails`;
-  const preview = count === 1
-    ? `First ${first}. Gmail uses that account's timezone.`
-    : `First ${first} · ${noun} · last around ${last}, give or take 3 minutes. Gmail uses that account's timezone.`;
+  const sent = Number(plan?.sent) || 0;
+  const day = formatLogDay(plan?.day);
+  const already = sent > 0 && day ? ` ${sent} already on ${day}.` : "";
+  const preview = count === 1 && when === end
+    ? `1 email at ${scheduleClock(when)}.${already} Gmail uses that account's timezone.`
+    : `${noun} at random times from ${scheduleClock(when)} to ${scheduleClock(end)}, at least 10 minutes apart.${already} Gmail uses that account's timezone.`;
   return { invalid: false, reason: "", preview };
 }
 
@@ -2201,38 +2337,38 @@ function scheduleRowState(row, plan) {
   const name = row.querySelector(".send-schedule-name")?.textContent || "This Gmail";
   const date = String(row.querySelector(".send-schedule-date")?.value || "").trim();
   const time = String(row.querySelector(".send-schedule-time")?.value || "").trim();
-  const gap = Math.round(Number(row.querySelector(".send-schedule-gap")?.value) || 0);
-  return scheduleAssignmentState(name, date, time, gap, plan);
+  const endDate = String(row.querySelector(".send-schedule-end-date")?.value || "").trim();
+  const endTime = String(row.querySelector(".send-schedule-end-time")?.value || "").trim();
+  return scheduleAssignmentState(name, date, time, endDate, endTime, plan);
 }
 
 function sharedSchedulePreview(selected, plans) {
-  if (!selected.length) return "Check the Gmails to schedule. One date and time covers every one of them.";
+  if (!selected.length) return "Check the Gmails to schedule. One start and end covers every one of them.";
   const shared = readSharedSchedule();
   const when = scheduleStamp(shared.date, shared.time);
-  if (!shared.date || !shared.time) return "Set the date and time once. Every checked Gmail uses it. Gmail uses that account's timezone.";
-  if (when < Date.now() + 60 * 1000) return "That time is less than 1 minute from now. Gmail uses that account's timezone.";
-  if (shared.gap < 3 || shared.gap > 180) return "Minutes between emails must be from 3 to 180, give or take 3.";
-  if (shared.offset > 720) return "Minutes later must be from 0 to 720.";
+  const end = scheduleStamp(shared.endDate, shared.endTime);
+  if (!shared.date || !shared.time || !shared.endDate || !shared.endTime) {
+    return "Set the start and end once. Every checked Gmail uses that window. Each email gets a random minute inside it, at least 10 minutes after the previous email from that Gmail.";
+  }
+  if (end < when) return "The end is before the start.";
+  if (when < Date.now() + 60 * 1000) return "That start is less than 1 minute from now. Gmail uses that account's timezone.";
   const count = selected.length;
-  const last = when + (count - 1) * shared.offset * 60 * 1000;
   const firstName = selected[0].email || selected[0].envName || "First Gmail";
-  const lastName = selected[count - 1].email || selected[count - 1].envName || "Last Gmail";
   const start = count === 1
-    ? `${firstName} starts ${scheduleClock(when)}.`
-    : !shared.offset
-      ? `${count} Gmails start ${scheduleClock(when)}.`
-      : `${count} Gmails. ${firstName} starts ${scheduleClock(when)}. Each next Gmail starts ${shared.offset} minutes later. ${lastName} starts ${scheduleClock(last)}.`;
+    ? `${firstName} uses ${scheduleClock(when)} to ${scheduleClock(end)}.`
+    : `${count} Gmails use ${scheduleClock(when)} to ${scheduleClock(end)}.`;
   let total = 0;
   let blocked = "";
   for (const account of selected) {
     const plan = plans.get(account.key);
     total += Number(plan?.count) || 0;
-    if (!blocked && !(Number(plan?.count) > 0)) {
-      blocked = scheduleAssignmentState(account.email || account.envName || "Gmail", shared.date, shared.time, shared.gap, plan).reason;
+    if (!blocked) {
+      const stateOfAccount = scheduleAssignmentState(account.email || account.envName || "Gmail", shared.date, shared.time, shared.endDate, shared.endTime, plan);
+      if (stateOfAccount.invalid || stateOfAccount.reason) blocked = stateOfAccount.reason;
     }
   }
   const emails = total === 1 ? "1 email" : `${total} emails`;
-  const tail = ` ${emails} in total. Emails from the same Gmail wait ${shared.gap} minutes, give or take 3. Gmail uses that account's timezone.`;
+  const tail = ` ${emails} in total. Each email gets a random minute in that window, at least 10 minutes apart on one Gmail. Gmail uses that account's timezone.`;
   return blocked ? `${start}${tail} ${blocked}` : `${start}${tail}`;
 }
 
@@ -2250,11 +2386,13 @@ function paintScheduleRows() {
   if (!per) {
     const shared = readSharedSchedule();
     const when = scheduleStamp(shared.date, shared.time);
-    const invalid = Boolean(shared.date || shared.time) && (
-      when < Date.now() + 60 * 1000
-      || shared.gap < 3
-      || shared.gap > 180
-      || shared.offset > 720
+    const end = scheduleStamp(shared.endDate, shared.endTime);
+    const touched = Boolean(shared.date || shared.time || shared.endDate || shared.endTime);
+    const invalid = touched && (
+      !when
+      || !end
+      || end < when
+      || when < Date.now() + 60 * 1000
     );
     if (apply) apply.classList.toggle("is-invalid", invalid);
     if (preview) preview.textContent = sharedSchedulePreview(selected, plans);
@@ -2273,19 +2411,21 @@ function paintScheduleRows() {
 }
 
 function scheduleBlockReason(selected) {
-  if (!selected.length) return "Check the Gmail accounts to schedule. One date and time covers every one of them.";
+  if (!selected.length) return "Check the Gmail accounts to schedule. One start and end covers every one of them.";
   if (!schedulePerGmail()) {
     const shared = readSharedSchedule();
-    if (!shared.date || !shared.time) return "Choose one date and time. Every checked Gmail uses it.";
-    const when = scheduleStamp(shared.date, shared.time);
-    if (when < Date.now() + 60 * 1000) return "The start time needs to be at least 1 minute from now.";
-    if (shared.gap < 3 || shared.gap > 180) return "Minutes between emails must be from 3 to 180.";
-    if (shared.offset > 720) return "Minutes later must be from 0 to 720.";
+    if (!shared.date || !shared.time || !shared.endDate || !shared.endTime) return "Choose one start and end. Every checked Gmail uses that window.";
     const plans = schedulePlan(selected);
     for (const account of selected) {
-      const plan = plans.get(account.key);
-      if (Number(plan?.count) > 0) continue;
-      return scheduleAssignmentState(account.email || account.envName || "Gmail", shared.date, shared.time, shared.gap, plan).reason;
+      const stateOfAccount = scheduleAssignmentState(
+        account.email || account.envName || "Gmail",
+        shared.date,
+        shared.time,
+        shared.endDate,
+        shared.endTime,
+        plans.get(account.key)
+      );
+      if (stateOfAccount.invalid || stateOfAccount.reason) return stateOfAccount.reason;
     }
     return "";
   }
@@ -2319,7 +2459,7 @@ function renderSendScheduleList() {
   box.dataset.keys = signature;
   box.replaceChildren();
   if (!selected.length) {
-    box.append(el("p", "help", "Check a Gmail, then set its date and time."));
+    box.append(el("p", "help", "Check a Gmail, then set its start and end."));
     return;
   }
   selected.forEach((account) => {
@@ -2327,46 +2467,37 @@ function renderSendScheduleList() {
     const row = el("div", "send-schedule-row");
     row.dataset.accountKey = account.key;
     const name = account.email || account.envName || "Gmail";
-    const dateLabel = el("label", "send-schedule-field", "Date");
-    const date = document.createElement("input");
-    date.type = "date";
-    date.className = "send-schedule-date";
-    date.value = pref.gmailScheduleDate || "";
-    date.setAttribute("aria-label", `Schedule date for ${name}`);
-    dateLabel.append(date);
-    const timeLabel = el("label", "send-schedule-field", "Time");
-    const time = document.createElement("input");
-    time.type = "time";
-    time.className = "send-schedule-time";
-    time.value = pref.gmailScheduleTime || "";
-    time.setAttribute("aria-label", `Schedule time for ${name}`);
-    timeLabel.append(time);
-    const gapLabel = el("label", "send-schedule-field", "Minutes");
-    const gap = document.createElement("input");
-    gap.type = "number";
-    gap.min = "3";
-    gap.max = "180";
-    gap.className = "send-schedule-gap";
-    gap.title = "Minutes between this Gmail's emails, plus or minus up to 3.";
-    gap.value = String(pref.gmailScheduleGapMinutes || 5);
-    gap.setAttribute("aria-label", `Minutes between emails for ${name}`);
-    gapLabel.append(gap);
+    const fields = [
+      ["Start date", "date", "send-schedule-date", pref.gmailScheduleDate || "", `Start date for ${name}`],
+      ["Start time", "time", "send-schedule-time", pref.gmailScheduleTime || "", `Start time for ${name}`],
+      ["End date", "date", "send-schedule-end-date", pref.gmailScheduleEndDate || "", `End date for ${name}`],
+      ["End time", "time", "send-schedule-end-time", pref.gmailScheduleEndTime || "", `End time for ${name}`],
+    ];
+    const inputs = fields.map(([label, type, className, value, aria]) => {
+      const field = el("label", "send-schedule-field", label);
+      const input = document.createElement("input");
+      input.type = type;
+      input.className = className;
+      input.value = value;
+      input.setAttribute("aria-label", aria);
+      field.append(input);
+      return { field, input };
+    });
     const preview = el("p", "help send-schedule-preview", "");
     const save = () => {
       const current = state.prefs[account.key] || {};
       state.prefs[account.key] = {
         ...current,
-        gmailScheduleDate: date.value,
-        gmailScheduleTime: time.value,
-        gmailScheduleGapMinutes: Math.round(Number(gap.value) || 0),
+        gmailScheduleDate: inputs[0].input.value,
+        gmailScheduleTime: inputs[1].input.value,
+        gmailScheduleEndDate: inputs[2].input.value,
+        gmailScheduleEndTime: inputs[3].input.value,
       };
       schedulePrefsSave();
       refreshStartButton();
     };
-    date.addEventListener("input", save);
-    time.addEventListener("input", save);
-    gap.addEventListener("input", save);
-    row.append(el("span", "send-schedule-name", name), dateLabel, timeLabel, gapLabel, preview);
+    for (const item of inputs) item.input.addEventListener("input", save);
+    row.append(el("span", "send-schedule-name", name), ...inputs.map((item) => item.field), preview);
     box.append(row);
   });
 }
@@ -2397,6 +2528,11 @@ async function startCampaign(schedule) {
       return;
     }
     rememberCampaigns(result.campaigns, result.campaign, scheduling ? "schedule" : "campaign");
+    if (Array.isArray(result.contacts)) state.contacts = result.contacts;
+    if (Array.isArray(result.contactLists)) state.contactLists = result.contactLists;
+    if (Array.isArray(result.scheduleContacts)) state.scheduleContacts = result.scheduleContacts;
+    if (Array.isArray(result.scheduleContactLists)) state.scheduleContactLists = result.scheduleContactLists;
+    renderContacts();
     renderProgress();
     applyCampaignToCards(campaignForTab() || state.campaign);
     const when = Number(result.campaign?.startTime) || 0;
@@ -2439,7 +2575,6 @@ async function startWarmup() {
       selectedId: state.warmup?.selectedId || "",
       intervalSeconds: document.getElementById("warmup-interval").value,
       language: document.getElementById("email-language").value,
-      mentionAttachment: document.getElementById("mention-attachment").checked,
       ...customTemplatePayload(),
       accounts: collectAccounts(),
     });
@@ -3064,7 +3199,7 @@ function renderSharedFiles() {
     const row = el("div", "shared-list-row");
     const noun = list.count === 1 ? "contact" : "contacts";
     row.append(el("span", "", `${list.name} — ${list.count} ${noun}`));
-    const remove = button("linkish delete-shared-file", "Delete file");
+    const remove = button("linkish delete-shared-file", "Remove from list");
     remove.addEventListener("click", () => deleteSharedFile(list.id, list.name || "Shared list", list.count));
     row.append(remove);
     box.append(row);
@@ -3075,7 +3210,66 @@ function sharedContactQuery() {
   return String(document.getElementById("shared-contact-search")?.value || "").trim().toLowerCase();
 }
 
+function renderScheduleShared() {
+  paintScheduleSource();
+  const box = document.getElementById("schedule-file-lists");
+  if (box) {
+    box.replaceChildren();
+    const lists = Array.isArray(state.scheduleContactLists) ? state.scheduleContactLists : [];
+    if (!lists.length) box.hidden = true;
+    else {
+      box.hidden = false;
+      lists.forEach((list) => {
+        const row = el("div", "shared-list-row");
+        const noun = list.count === 1 ? "contact" : "contacts";
+        row.append(el("span", "", `${list.name} — ${list.count} ${noun}`));
+        const remove = button("linkish delete-shared-file", "Remove from list");
+        remove.addEventListener("click", () => deleteSharedFile(list.id, list.name || "Schedule list", list.count, "schedule"));
+        row.append(remove);
+        box.append(row);
+      });
+    }
+  }
+  const preview = document.getElementById("schedule-contacts-preview");
+  if (!preview) return;
+  preview.replaceChildren();
+  const query = String(document.getElementById("schedule-contact-search")?.value || "").trim().toLowerCase();
+  const rows = Array.isArray(state.scheduleContacts) ? state.scheduleContacts : [];
+  const shown = query
+    ? rows.filter((contact) => `${contact.name || ""} ${contact.email || ""} ${contact.company || ""}`.toLowerCase().includes(query))
+    : rows;
+  if (!rows.length) {
+    preview.append(el("p", "help", "No schedule contacts yet."));
+    return;
+  }
+  if (!shown.length) {
+    preview.append(el("p", "help", "No schedule contacts match that search."));
+    return;
+  }
+  const table = document.createElement("table");
+  table.className = "shared-contacts";
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  ["Name", "Email", "Company", ""].forEach((label) => headRow.append(el("th", "", label)));
+  thead.append(headRow);
+  const tbody = document.createElement("tbody");
+  shown.forEach((contact) => {
+    const row = document.createElement("tr");
+    const removeCell = document.createElement("td");
+    const remove = button("linkish delete-contact", "Delete");
+    remove.addEventListener("click", () => deleteSharedContact(contact.email, "schedule"));
+    removeCell.append(remove);
+    row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), removeCell);
+    tbody.append(row);
+  });
+  table.append(thead, tbody);
+  const noun = rows.length === 1 ? "schedule contact" : "schedule contacts";
+  const matched = query && shown.length !== rows.length ? ` · ${shown.length} shown` : "";
+  preview.append(el("p", "help", `${rows.length} ${noun}${matched}`), table);
+}
+
 function renderContacts() {
+  renderScheduleShared();
   const history = document.getElementById("last-history");
   history.textContent = state.history?.date ? `Last sent: ${state.history.date} — ${state.history.sent}` : "";
   paintClientSummary();
@@ -3527,7 +3721,10 @@ function renderGmailRow(profile, account) {
   status.append(today, sent);
   const hideAccount = button("linkish hide-gmail", "Hide");
   hideAccount.title = "Hide this Gmail from the list. It stays signed in.";
-  line.append(status, renderStatusSelect(account.email), hideAccount);
+  const removeFromSend = button("linkish remove-from-send", "Remove");
+  removeFromSend.hidden = true;
+  removeFromSend.title = "Take this Gmail out of the send that is running.";
+  line.append(status, renderStatusSelect(account.email), removeFromSend, hideAccount);
 
   const tools = el("div", "account-tools");
   const senderLabel = el("label", "", "First name");
@@ -3546,6 +3743,22 @@ function renderGmailRow(profile, account) {
   country.maxLength = 80;
   country.title = "Used as [Country] in email templates for this Gmail.";
   countryLabel.append(country);
+  const priceLabel = el("label", "", "Price");
+  const price = document.createElement("input");
+  price.type = "number";
+  price.className = "price";
+  price.min = "1";
+  price.step = "any";
+  price.value = String(pref.price || 3000);
+  price.title = "Used as [price] in contact and schedule emails for this Gmail.";
+  priceLabel.append(price);
+  const priceUnitLabel = el("label", "", "Unit");
+  const priceUnit = document.createElement("select");
+  priceUnit.className = "price-unit";
+  priceUnit.append(new Option("USD", "USD"), new Option("EUR", "EUR"));
+  priceUnit.value = pref.priceUnit === "EUR" ? "EUR" : "USD";
+  priceUnit.title = "Used as [price_unit] in contact and schedule emails for this Gmail.";
+  priceUnitLabel.append(priceUnit);
   const limitLabel = el("label", "", "Max");
   const limit = document.createElement("input");
   limit.type = "number";
@@ -3555,10 +3768,11 @@ function renderGmailRow(profile, account) {
     ? limitForTab(pref, currentTab(), state.settings.defaultLimit || 20)
     : (positiveLimit(pref.limit) || positiveLimit(state.settings.defaultLimit) || 20);
   limit.value = String(tabLimit);
-  limit.title = currentTab() === "contacts" || currentTab() === "schedule"
+  limit.title = currentTab() === "contacts"
     ? "Max clients this Gmail may send today"
     : "Max emails";
   limitLabel.append(limit);
+  if (currentTab() === "schedule") limitLabel.hidden = true;
   const cvLine = el("div", "cv-line");
   const pick = button("secondary pick-cv", "CV");
   pick.title = "Choose the CV for this email address";
@@ -3608,29 +3822,21 @@ function renderGmailRow(profile, account) {
   followupTo.title = "End of the sent period for this Gmail. Leave empty to use only the start date.";
   followupTo.setAttribute("aria-label", "Sent to");
   followupLine.append(followupFrom, el("span", "followup-date-sep", "to"), followupTo);
-  const mention = el("label", "mention-line");
-  const mentionBox = document.createElement("input");
-  mentionBox.type = "checkbox";
-  mentionBox.className = "mention-attachment";
-  mentionBox.checked = pref.mentionAttachment !== false;
-  mention.append(mentionBox, document.createTextNode("Mention the attached resume"));
-  const alert = el("p", "cv-alert", "Attach a CV. This Gmail says the resume is attached.");
-  alert.hidden = true;
   const followupTab = currentTab() === "followup";
   const extrasHidden = hidesAccountExtras();
   followupLine.hidden = !followupTab;
   senderLabel.hidden = analyseTab;
   countryLabel.hidden = analyseTab;
+  const priceHidden = currentTab() !== "contacts" && currentTab() !== "schedule";
+  priceLabel.hidden = priceHidden;
+  priceUnitLabel.hidden = priceHidden;
   limitLabel.hidden = analyseTab || currentTab() === "peer";
   cvLine.hidden = extrasHidden;
   contactLine.hidden = extrasHidden;
   scheduleLine.hidden = extrasHidden;
-  mention.hidden = extrasHidden;
-  alert.hidden = true;
   tools.hidden = analyseTab;
-  tools.append(senderLabel, countryLabel, limitLabel, cvLine, contactLine, scheduleLine, followupLine, mention, alert);
+  tools.append(senderLabel, countryLabel, priceLabel, priceUnitLabel, limitLabel, cvLine, contactLine, scheduleLine, followupLine);
   row.append(line, tools);
-  paintResumeAlert(row);
   return row;
 }
 
@@ -3755,7 +3961,7 @@ function toolbarLimit(tab = currentTab()) {
 }
 
 function syncLimitChrome() {
-  const peer = currentTab() === "peer";
+  const peer = currentTab() === "peer" || currentTab() === "schedule";
   const label = document.getElementById("default-limit-label");
   const button = document.getElementById("apply-limit");
   if (label) label.hidden = peer;
@@ -3781,6 +3987,25 @@ function selectionMap(saved) {
 function cvEmailKey(email) {
   const mail = String(email || "").trim().toLowerCase();
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail : "";
+}
+
+function priceForAccount(account, saved, own, fallback) {
+  const source = own ? saved : (account?.index === 0 ? fallback : null);
+  const amount = Number(String(source?.price ?? "").replace(/,/g, ""));
+  return Number.isFinite(amount) && amount > 0 ? amount : 3000;
+}
+
+function priceUnitForAccount(account, saved, own, fallback) {
+  const source = own ? saved : (account?.index === 0 ? fallback : null);
+  return String(source?.priceUnit || "").trim().toUpperCase() === "EUR" ? "EUR" : "USD";
+}
+
+function countryForAccount(account, saved, own, fallback) {
+  const email = cvEmailKey(account?.email || saved?.email);
+  const fromBook = email ? String(state.countries?.[email] || "").trim() : "";
+  if (fromBook) return fromBook.slice(0, 80);
+  if (own) return String(saved?.country || "").trim().slice(0, 80);
+  return account?.index === 0 ? String(fallback?.country || "").trim().slice(0, 80) : "";
 }
 
 function cvRecord(account, saved) {
@@ -3815,7 +4040,6 @@ function writeCvForEmail(email, cvPath, cvName) {
     if (label) label.textContent = name || "No CV";
     const remove = row.querySelector(".remove-cv");
     if (remove) remove.hidden = !file;
-    paintResumeAlert(row);
   });
 }
 
@@ -3831,12 +4055,13 @@ function prefFor(profile, account) {
     selected: selectionSource ? selectionMap(selectionSource)[currentTab()] : false,
     selectedByTab: selectionMap(selectionSource || {}),
     senderName: own ? (saved.senderName || "") : (account.index === 0 ? (fallback.senderName || "") : ""),
-    country: own ? String(saved.country || "").trim() : (account.index === 0 ? String(fallback.country || "").trim() : ""),
+    country: countryForAccount(account, saved, own, fallback),
+    price: priceForAccount(account, saved, own, fallback),
+    priceUnit: priceUnitForAccount(account, saved, own, fallback),
     limit: limitForTab(own ? saved : fallback, currentTab(), state.settings.defaultLimit || 20),
     limitByTab: limitBook(own ? saved : fallback, state.settings.defaultLimit || 20),
     cvPath: cv.cvPath,
     cvName: cv.cvName,
-    mentionAttachment: (own ? saved.mentionAttachment : fallback.mentionAttachment) !== false,
     contacts: Array.isArray(saved.contacts) ? saved.contacts : [],
     contactFileName: saved.contactFileName || "",
     scheduleSend: own
@@ -3846,6 +4071,8 @@ function prefFor(profile, account) {
     gmailSchedule: own ? Boolean(saved.gmailSchedule) : false,
     gmailScheduleDate: own ? String(saved.gmailScheduleDate || "").trim() : "",
     gmailScheduleTime: own ? String(saved.gmailScheduleTime || "").trim() : "",
+    gmailScheduleEndDate: own ? String(saved.gmailScheduleEndDate || "").trim() : "",
+    gmailScheduleEndTime: own ? String(saved.gmailScheduleEndTime || "").trim() : "",
     gmailScheduleGapMinutes: own ? (Number(saved.gmailScheduleGapMinutes) || 5) : 5,
     followupDate: own ? String(saved.followupDate || saved.followupFrom || "").trim() : (account.index === 0 ? String(fallback.followupDate || fallback.followupFrom || "").trim() : ""),
     followupFrom: own ? String(saved.followupFrom || saved.followupDate || "").trim() : (account.index === 0 ? String(fallback.followupFrom || fallback.followupDate || "").trim() : ""),
@@ -4042,7 +4269,6 @@ function onProfileEdit(event) {
     row.classList.toggle("is-selected", event.target.checked);
     syncProfileCheckbox(row.closest(".profile-node"));
   }
-  if (event.target.classList.contains("mention-attachment")) paintResumeAlert(row);
   if (event.target.classList.contains("use-send-time")) {
     const field = row.querySelector(".send-at");
     if (field) field.hidden = !event.target.checked;
@@ -4051,7 +4277,7 @@ function onProfileEdit(event) {
   if (event.target.classList.contains("followup-from") || event.target.classList.contains("followup-to")) {
     syncProfileFollowupDates(row.closest(".profile-node"));
   }
-  if (event.target.classList.contains("account-select") || event.target.classList.contains("mention-attachment")) {
+  if (event.target.classList.contains("account-select")) {
     refreshSelectionChrome();
   }
 }
@@ -4079,6 +4305,12 @@ function onProfileClick(event) {
     event.preventDefault();
     event.stopPropagation();
     openSendLog(control.closest(".gmail-row"));
+    return;
+  }
+  if (control.classList.contains("remove-from-send")) {
+    event.preventDefault();
+    event.stopPropagation();
+    removeGmailFromSend(control.closest(".gmail-row"));
     return;
   }
   if (control.classList.contains("hide-profile") || control.classList.contains("show-profile") || control.classList.contains("hide-gmail") || control.classList.contains("show-gmail")) {
@@ -4181,6 +4413,33 @@ async function restoreProfile(envId) {
 function rememberRow(row) {
   const account = readRow(row);
   state.prefs[account.key] = account;
+  const mail = cvEmailKey(account.email);
+  if (mail) {
+    if (!state.countries || typeof state.countries !== "object") state.countries = {};
+    if (account.country) state.countries[mail] = account.country;
+    else delete state.countries[mail];
+    for (const pref of Object.values(state.prefs)) {
+      if (cvEmailKey(pref?.email) === mail) pref.country = account.country;
+    }
+    document.querySelectorAll(".gmail-row").forEach((other) => {
+      if (other === row || cvEmailKey(other.dataset.email) !== mail) return;
+      const field = other.querySelector(".country");
+      if (field && field !== document.activeElement && field.value !== account.country) field.value = account.country;
+    });
+    for (const pref of Object.values(state.prefs)) {
+      if (cvEmailKey(pref?.email) === mail) {
+        pref.price = account.price;
+        pref.priceUnit = account.priceUnit;
+      }
+    }
+    document.querySelectorAll(".gmail-row").forEach((other) => {
+      if (other === row || cvEmailKey(other.dataset.email) !== mail) return;
+      const priceField = other.querySelector(".price");
+      if (priceField && priceField !== document.activeElement && Number(priceField.value) !== account.price) priceField.value = String(account.price);
+      const unitField = other.querySelector(".price-unit");
+      if (unitField && unitField !== document.activeElement && unitField.value !== account.priceUnit) unitField.value = account.priceUnit;
+    });
+  }
   const key = senderNameKey(account.email, account.senderName);
   if (key) {
     const prefix = `${String(account.email || "").trim().toLowerCase()}-`;
@@ -4224,16 +4483,23 @@ function readRow(row) {
     selectedByTab,
     senderName: row.querySelector(".sender").value,
     country: String(row.querySelector(".country")?.value || "").trim().slice(0, 80),
+    price: (() => {
+      const amount = Number(String(row.querySelector(".price")?.value || "").replace(/,/g, ""));
+      return Number.isFinite(amount) && amount > 0 ? amount : 3000;
+    })(),
+    priceUnit: String(row.querySelector(".price-unit")?.value || "").trim().toUpperCase() === "EUR" ? "EUR" : "USD",
     limit,
     limitTab,
     limitByTab,
     cvPath: row.dataset.cvPath || "",
     cvName: row.dataset.cvName || "",
-    mentionAttachment: Boolean(row.querySelector(".mention-attachment")?.checked),
+    mentionAttachment: Boolean(row.dataset.cvPath),
     scheduleSend: Boolean(row.querySelector(".use-send-time")?.checked),
     sendAt: parseLocalDateTime(row.querySelector(".send-at")?.value),
     gmailScheduleDate: String(prior.gmailScheduleDate || "").trim(),
     gmailScheduleTime: String(prior.gmailScheduleTime || "").trim(),
+    gmailScheduleEndDate: String(prior.gmailScheduleEndDate || "").trim(),
+    gmailScheduleEndTime: String(prior.gmailScheduleEndTime || "").trim(),
     gmailScheduleGapMinutes: Number(prior.gmailScheduleGapMinutes) || 5,
     followupFrom: String(row.querySelector(".followup-from")?.value || "").trim(),
     followupTo: String(row.querySelector(".followup-to")?.value || "").trim(),
@@ -4258,6 +4524,7 @@ function schedulePrefsSave() {
   prefsTimer = setTimeout(() => {
     api.savePrefs(prefsForSave(state.prefs)).then((result) => {
       if (result?.cvs && typeof result.cvs === "object") state.cvs = result.cvs;
+      if (result?.countries && typeof result.countries === "object") state.countries = result.countries;
     }).catch((error) => showStatus(error.message, "error"));
   }, 250);
 }
@@ -4286,7 +4553,6 @@ async function pickCv(row) {
   row.dataset.cvName = result.name;
   row.querySelector(".cv-name").textContent = result.name;
   row.querySelector(".remove-cv").hidden = false;
-  paintResumeAlert(row);
   rememberRow(row);
 }
 
@@ -4296,7 +4562,6 @@ function removeCv(row) {
   row.dataset.cvName = "";
   row.querySelector(".cv-name").textContent = "No CV";
   row.querySelector(".remove-cv").hidden = true;
-  paintResumeAlert(row);
   rememberRow(row);
 }
 
@@ -4327,20 +4592,6 @@ function applyLimit() {
   });
   document.querySelectorAll(".gmail-row").forEach(rememberRow);
   saveSettingsFromForm();
-}
-
-function paintResumeAlert(row) {
-  if (hidesAccountExtras()) {
-    row.classList.remove("needs-cv");
-    const alert = row.querySelector(".cv-alert");
-    if (alert) alert.hidden = true;
-    return;
-  }
-  const sentenceOn = Boolean(row.querySelector(".mention-attachment")?.checked);
-  const needsCv = sentenceOn && !row.dataset.cvPath;
-  row.classList.toggle("needs-cv", needsCv);
-  const alert = row.querySelector(".cv-alert");
-  if (alert) alert.hidden = !needsCv;
 }
 
 function selectedAccountCount() {
@@ -4644,6 +4895,54 @@ function renderSendLogModal() {
   body.append(contactSection);
 }
 
+function sendingJobForRow(row) {
+  if (currentTab() !== "contacts" && currentTab() !== "schedule") return null;
+  const jobs = jobsForTab().filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
+  for (const campaign of jobs) {
+    const match = (campaign.accounts || []).find((account) => account.key === row.dataset.accountKey);
+    if (match && !match.done) return campaign;
+  }
+  return null;
+}
+
+function paintRemoveFromSend(row) {
+  const button = row.querySelector(".remove-from-send");
+  if (!button) return;
+  const job = sendingJobForRow(row);
+  button.hidden = !job;
+  button.disabled = Boolean(state.busy);
+}
+
+async function removeGmailFromSend(row) {
+  const job = row ? sendingJobForRow(row) : null;
+  if (!job || !api) return;
+  const who = row.dataset.email || "this Gmail";
+  if (!confirm(`Remove ${who} from this send? Emails already sent stay sent.`)) return;
+  state.busy = "remove-send";
+  syncButtons();
+  try {
+    const result = await api.removeFromSend({ id: job.id, key: row.dataset.accountKey });
+    if (result?.campaigns) rememberCampaigns(result.campaigns, result.campaign, result.campaign?.kind);
+    if (Array.isArray(result?.contacts)) state.contacts = result.contacts;
+    if (Array.isArray(result?.contactLists)) state.contactLists = result.contactLists;
+    if (Array.isArray(result?.scheduleContacts)) state.scheduleContacts = result.scheduleContacts;
+    if (Array.isArray(result?.scheduleContactLists)) state.scheduleContactLists = result.scheduleContactLists;
+    if (!result?.ok) {
+      showStatus(result?.error || "Could not remove that Gmail.", "error");
+      return;
+    }
+    renderContacts();
+    applyCampaignToCards();
+    syncButtons();
+    showStatus(`Removed ${who} from this send.`, "success");
+  } catch (error) {
+    showStatus(error.message || String(error), "error");
+  } finally {
+    state.busy = "";
+    syncButtons();
+  }
+}
+
 function todaySentLabel(key) {
   return `Today sent : ${todaySentCount(key)}`;
 }
@@ -4690,6 +4989,7 @@ function applyCampaignToCards() {
         sent.textContent = matches.length ? `Sent ${totalSent} / ${totalLimit}` : "";
       }
     }
+    paintRemoveFromSend(row);
     if (!matches.length) return;
     if (matches.some((match) => match.active)) row.classList.add("is-active");
     if (matches.every((match) => match.done)) row.classList.add("is-done");
@@ -5224,8 +5524,11 @@ function syncButtons() {
   ["refresh", "open-selected", "read-gmail"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked || anyRunning;
   });
-  ["import-contacts", "clear-contacts"].forEach((id) => {
+  ["import-contacts", "export-contacts", "clear-contacts", "schedule-import-contacts", "schedule-export-contacts", "schedule-clear-contacts"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
+  });
+  ["schedule-source-schedule", "schedule-source-contacts"].forEach((id) => {
+    document.getElementById(id).disabled = locked;
   });
   document.querySelectorAll(".delete-contact, .delete-shared-file").forEach((node) => {
     node.disabled = noApi || locked;
@@ -5280,10 +5583,10 @@ function syncButtons() {
   document.getElementById("stop").hidden = !(running || paused);
   document.getElementById("resume").hidden = !paused;
   document.getElementById("status-pick").disabled = noApi || busy;
-  ["email-language", "interval-time", "between-accounts", "mention-attachment", "default-limit"].forEach((id) => {
+  ["email-language", "interval-time", "between-accounts", "default-limit"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
-  document.querySelectorAll("#send-schedule-list input, #schedule-apply-date, #schedule-apply-time, #schedule-apply-gap, #schedule-gmail-offset, #schedule-per-gmail, #schedule-apply-all").forEach((node) => {
+  document.querySelectorAll("#send-schedule-list input, #schedule-apply-date, #schedule-apply-time, #schedule-apply-end-date, #schedule-apply-end-time, #schedule-per-gmail, #schedule-apply-all").forEach((node) => {
     node.disabled = noApi || locked;
   });
   if (document.getElementById("use-custom-templates").checked) {
@@ -5296,7 +5599,7 @@ function syncButtons() {
   });
   setTemplateControlsDisabled(templatesLocked);
   ["subject", "body", "followup"].forEach(syncTemplateEditChrome);
-  ["warmup-interval", "warmup-mention-attachment", "warmup-email", "warmup-company", "warmup-client"].forEach((id) => {
+  ["warmup-interval", "warmup-email", "warmup-company", "warmup-client"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
   ["peer-interval", "peer-periods", "warmup-plan-start", "warmup-plan-step", "warmup-plan-cap", "use-custom-warmup-index", "warmup-index"].forEach((id) => {
@@ -5341,10 +5644,14 @@ function setRowsLocked(locked) {
       row.classList.remove("is-selected");
     }
     row.classList.toggle("is-held", Boolean(freeze && timed));
-    row.querySelectorAll("input, button").forEach((node) => {
+    row.querySelectorAll("input, button, select").forEach((node) => {
       if (node.classList.contains("analyse-open") || node.classList.contains("send-log-open")) return;
       if (node.classList.contains("hide-gmail")) {
         node.disabled = hold || isCampaignRunning();
+        return;
+      }
+      if (node.classList.contains("remove-from-send")) {
+        node.disabled = hold;
         return;
       }
       if (node.classList.contains("status-select")) {
@@ -5461,12 +5768,9 @@ function paintActionNote(selected) {
   }
   if (state.tab === "schedule") {
     const blocked = scheduleBlockReason(selected);
-    const offset = Math.max(0, Math.round(Number(document.getElementById("schedule-gmail-offset")?.value) || 0));
     const readyNote = schedulePerGmail()
-      ? `${gmails} · each Gmail keeps its own date, time, and minutes. Gmail uses that account's timezone.`
-      : offset && count > 1
-        ? `${gmails} · one start time, then each next Gmail ${offset} minutes later. Gmail uses that account's timezone.`
-        : `${gmails} · one date and time for every checked Gmail. Gmail uses that account's timezone.`;
+      ? `${gmails} · each Gmail keeps its own start and end. Each email gets a random minute in that window, at least 10 minutes apart.`
+      : `${gmails} · one start and end for every checked Gmail. Each email gets a random minute in that window, at least 10 minutes apart.`;
     note.textContent = blocked || readyNote;
     return;
   }
@@ -5512,10 +5816,12 @@ function refreshStartButton() {
   const selected = collectAccounts().filter((account) => account.selected && !busyProfiles.has(String(account.envId)));
   const namesReady = selected.length > 0 && selected.every((account) => account.senderName.trim() && account.limit >= 1);
   const timesReady = selected.every((account) => !account.scheduleSend || account.sendAt > 0);
-  const covered = namesReady && (state.contacts.length > 0 || selected.every((account) => {
+  const ownLists = selected.every((account) => {
     const list = state.prefs[account.key]?.contacts;
     return Array.isArray(list) && list.length > 0;
-  }));
+  });
+  const covered = namesReady && (state.contacts.length > 0 || ownLists);
+  const scheduleCovered = namesReady && (scheduleSharedContacts().length > 0 || ownLists);
   const apiReady = Boolean(api) && !state.busy;
   const contactsIdle = apiReady;
   const warmupIdle = apiReady;
@@ -5525,23 +5831,28 @@ function refreshStartButton() {
   const emailInterval = Number(document.getElementById("interval-time").value);
   const betweenAccounts = Number(document.getElementById("between-accounts").value);
   const templatesReady = customTemplatesReady();
-  const contactsReady = templatesReady && contactsIdle && namesReady && covered && emailInterval >= 3 && emailInterval <= 86400 && betweenAccounts >= 10 && betweenAccounts <= 86400;
+  const pacingReady = emailInterval >= 3 && emailInterval <= 86400 && betweenAccounts >= 10 && betweenAccounts <= 86400;
+  const contactsReady = templatesReady && contactsIdle && namesReady && covered && pacingReady;
+  const scheduleListReady = templatesReady && contactsIdle && namesReady && scheduleCovered && pacingReady;
   document.getElementById("start").disabled = !(contactsReady && timesReady);
-  const scheduleRows = [...document.querySelectorAll(".send-schedule-row[data-account-key]")];
-  const sharedSchedule = readSharedSchedule();
-  const sharedWhen = scheduleStamp(sharedSchedule.date, sharedSchedule.time);
-  const scheduleReady = schedulePerGmail()
-    ? scheduleRows.length > 0 && scheduleRows.every((row) => {
-      const gap = Number(row.querySelector(".send-schedule-gap")?.value);
-      const when = scheduleStamp(row.querySelector(".send-schedule-date")?.value, row.querySelector(".send-schedule-time")?.value);
-      return when >= Date.now() + 60 * 1000 && gap >= 3 && gap <= 180;
-    })
-    : selected.length > 0
-      && sharedWhen >= Date.now() + 60 * 1000
-      && sharedSchedule.gap >= 3
-      && sharedSchedule.gap <= 180
-      && sharedSchedule.offset <= 720;
-  document.getElementById("send-schedule").disabled = !(contactsReady && scheduleReady);
+  const schedulePlans = schedulePlan(selected);
+  const scheduleWindowOk = (account, stateOfWindow) => {
+    const count = Number(schedulePlans.get(account.key)?.count) || 0;
+    return !count || !stateOfWindow.invalid;
+  };
+  const sharedWindow = readSharedSchedule();
+  const scheduleReady = selected.length > 0
+    && [...schedulePlans.values()].some((plan) => Number(plan?.count) > 0)
+    && (schedulePerGmail()
+      ? [...document.querySelectorAll(".send-schedule-row[data-account-key]")].every((row) => {
+        const account = selected.find((item) => item.key === row.dataset.accountKey) || { key: row.dataset.accountKey };
+        return scheduleWindowOk(account, scheduleRowState(row, schedulePlans.get(account.key)));
+      })
+      : selected.every((account) => scheduleWindowOk(
+        account,
+        scheduleAssignmentState(account.email || account.envName || "Gmail", sharedWindow.date, sharedWindow.time, sharedWindow.endDate, sharedWindow.endTime, schedulePlans.get(account.key))
+      )));
+  document.getElementById("send-schedule").disabled = !(scheduleListReady && scheduleReady);
   const warmupInterval = Number(document.getElementById("warmup-interval").value);
   const peerInterval = Number(document.getElementById("peer-interval").value);
   const peerPeriods = Number(document.getElementById("peer-periods").value);

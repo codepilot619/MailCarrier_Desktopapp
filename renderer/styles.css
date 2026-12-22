@@ -975,7 +975,7 @@ th { background: var(--soft); }
   border-left: 2px solid var(--line);
 }
 
-.hide-profile, .show-profile, .hide-gmail, .show-gmail { flex: none; padding-top: 0; }
+.hide-profile, .show-profile, .hide-gmail, .show-gmail, .remove-from-send { flex: none; padding-top: 0; }
 
 .gmail-empty { margin: 0 8px 8px; }
 
@@ -1141,6 +1141,8 @@ th { background: var(--soft); }
 
 .account-tools .sender,
 .account-tools .country,
+.account-tools .price,
+.account-tools .price-unit,
 .account-tools .limit {
   padding: 2px 6px;
 }
@@ -1148,6 +1150,10 @@ th { background: var(--soft); }
 .account-tools .sender { width: 108px; }
 
 .account-tools .country { width: 108px; }
+
+.account-tools .price { width: 72px; }
+
+.account-tools .price-unit { width: 64px; padding: 2px 4px; }
 
 .account-tools .limit { width: 52px; }
 
@@ -1159,6 +1165,8 @@ th { background: var(--soft); }
   gap: 6px;
   font-weight: 650;
 }
+
+.schedule-send-count { width: 180px; margin-top: 8px; }
 
 .send-schedule-apply,
 .send-schedule-row {
@@ -1173,7 +1181,7 @@ th { background: var(--soft); }
 }
 
 .send-schedule-row {
-  grid-template-columns: 1fr 1fr minmax(88px, 120px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .send-schedule-apply .secondary { grid-column: 1 / -1; justify-self: start; }
@@ -1185,7 +1193,8 @@ th { background: var(--soft); }
 }
 
 @media (max-width: 720px) {
-  .send-schedule-apply { grid-template-columns: 1fr 1fr; }
+  .send-schedule-apply,
+  .send-schedule-row { grid-template-columns: 1fr 1fr; }
 }
 
 .send-schedule-field {
@@ -1253,33 +1262,11 @@ th { background: var(--soft); }
 
 .contact-summary li { margin: 2px 0; }
 
-.mention-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--muted);
-}
-
 .gmail-row .followup-date-line { font-size: 12px; margin-top: 0; }
 
 .gmail-row .followup-date-line input[type="date"] { min-width: 132px; }
 
 .followup-date-sep { color: var(--muted); font-weight: 650; }
-
-.cv-alert {
-  flex: 1 0 100%;
-  margin: 0;
-  color: var(--danger);
-  background: var(--danger-bg);
-  border-radius: 4px;
-  padding: 4px 8px;
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.gmail-row.needs-cv { box-shadow: inset 3px 0 0 var(--danger); }
 
 #show-selected[aria-pressed="true"] {
   font-weight: 700;

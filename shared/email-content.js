@@ -490,16 +490,32 @@ function insertCountrySentence(body, language, country) {
   return `${before}\n\n${line}\n\n${rest}${suffix}`;
 }
 
+function normalizePrice(value) {
+  const raw = String(value ?? "").replace(/,/g, "").trim();
+  if (!raw) return 3000;
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount <= 0) return 3000;
+  return Math.round(amount * 100) / 100;
+}
+
+function normalizePriceUnit(value) {
+  return String(value || "").trim().toUpperCase() === "EUR" ? "EUR" : "USD";
+}
+
 function applyPlaceholders(text, contact, senderName, extras = {}) {
   const country = typeof extras === "string"
     ? extras
     : String(extras?.country || "").trim();
+  const price = String(normalizePrice(typeof extras === "string" ? undefined : extras?.price));
+  const priceUnit = normalizePriceUnit(typeof extras === "string" ? undefined : extras?.priceUnit);
   let next = String(text ?? "");
   if (!country && /\[Country\]/.test(next)) {
     next = withoutMarkedSentences(next, /\[Country\]/);
     if (/\[Country\]/.test(next)) next = cleanPlaceholderGaps(next.replace(/\[Country\]/g, ""));
   }
   return next
+    .replace(/\[price_unit\]/gi, priceUnit)
+    .replace(/\[price\]/gi, price)
     .replace(/\[Name\]/g, senderName || "")
     .replace(/\[Company\]/g, contact?.company || "")
     .replace(/\[Recipient\]/g, String(contact?.name || "").trim())
@@ -533,7 +549,7 @@ function personalizeEmail(language, contact, senderName, options = {}) {
     ? normalizeTemplateList(options.bodies ?? options.templates, { multiline: true })
     : [];
   const useCustom = customSubjects.length > 0 && customBodies.length > 0;
-  const placeholders = { country: options.country };
+  const placeholders = { country: options.country, price: options.price, priceUnit: options.priceUnit };
   const subject = applyPlaceholders(
     pickItem(useCustom ? customSubjects : content.subjects, options.subjectIndex),
     contact,
@@ -558,6 +574,8 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     emailContentByLanguage,
     applyPlaceholders,
+    normalizePrice,
+    normalizePriceUnit,
     formatReplyText,
     customTemplateErrors,
     normalizeTemplateList,

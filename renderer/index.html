@@ -116,10 +116,6 @@
             <summary>What gets sent</summary>
             <p class="help">The message uses the email language from Contacts and your name on that Gmail. When Use my subject and body templates is checked, those templates are used.</p>
           </details>
-          <label class="checkline" for="warmup-mention-attachment" hidden>
-            <input id="warmup-mention-attachment" type="checkbox" checked>
-            Add the sentence about the attached resume
-          </label>
         </div>
 
         <div id="pane-peer" role="tabpanel" hidden>
@@ -146,7 +142,7 @@
             <label class="field" for="peer-periods">Warm-up periods
               <input id="peer-periods" type="number" min="1" max="30" value="1">
             </label>
-            <p class="help">This wait sits between the emails and between the replies.</p>
+            <p class="help">This wait sits between the warm-up emails. Replies start as soon as sending finishes.</p>
             <label class="checkline" for="use-custom-templates-peer">
               <input id="use-custom-templates-peer" type="checkbox">
               Use my subject and body templates
@@ -216,7 +212,7 @@
           </details>
           <details class="more">
             <summary>How a period works</summary>
-            <p class="help">Each checked Gmail sends one warm-up email. It prefers a checked Gmail it is not connected to that still has fewer than 2 warm-up emails this period. If every new Gmail already has 2, it still emails one it is not connected to. If it is already connected to every other checked Gmail, it still sends to the one with the fewest warm-up emails this period. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If one Gmail hits an error, warm-up continues with the next Gmail. After the last email, the app waits 15 seconds, then each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods prefer a Gmail that is not connected yet, and still send when every selected Gmail is already connected.</p>
+            <p class="help">Each checked Gmail sends one warm-up email. It prefers a checked Gmail it is not connected to that still has fewer than 2 warm-up emails this period. If every new Gmail already has 2, it still emails one it is not connected to. If it is already connected to every other checked Gmail, it still sends to the one with the fewest warm-up emails this period. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If the compose window did not open, that Gmail is tried two more times. If one Gmail still hits an error, warm-up continues with the next Gmail. After the last email, each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods prefer a Gmail that is not connected yet, and still send when every selected Gmail is already connected.</p>
           </details>
         </div>
 
@@ -332,31 +328,53 @@
         <div id="pane-schedule" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Schedule</h2>
-            <p class="help">Check the Gmail accounts here. Set the date and time once. Every checked Gmail uses it. Minutes is the wait between emails from the same Gmail, plus or minus up to 3 minutes. Minutes later starts the next Gmail after the previous one. Each browser schedules at the same time. Gmail accounts in one browser still go one after another. These checks are separate from Contacts. Start Sending Emails on Contacts still sends now.</p>
+            <p class="help">Check the Gmail accounts here. Set a start and an end once. Every checked Gmail uses that window. Each email from a Gmail is placed at a random minute between its start and its end, at least 10 minutes after the previous email from that Gmail. Each browser schedules at the same time. Gmail accounts in one browser still go one after another, with no extra wait between them. A Gmail with its own list uses that list. The others use the shared list you choose below, from the front. An address already on the Schedule list stays once, in the new file's position. An address already on the Contacts list is left out, and is removed from the Schedule list if it was already there. These checks are separate from Contacts. Start Sending Emails on Contacts still sends now.</p>
+          </div>
+          <div class="form-block">
+            <h3 class="block-label">Shared list</h3>
+            <div class="tabs source-tabs" role="tablist" aria-label="Which shared list scheduling uses">
+              <button id="schedule-source-schedule" type="button" role="tab" aria-selected="false">Schedule list</button>
+              <button id="schedule-source-contacts" type="button" role="tab" aria-selected="true">Contacts list</button>
+            </div>
+            <p id="schedule-source-note" class="help">Scheduling uses the Contacts shared list, from the front.</p>
+            <p class="help">Import shared list leaves out an address that was already sent. A file is not imported when every address in it was already sent. Addresses already on this list that were sent are removed too.</p>
+            <div class="row-actions">
+              <button id="schedule-import-contacts" type="button">Import shared list</button>
+              <button id="schedule-export-contacts" type="button" class="secondary">Export shared list</button>
+              <button id="schedule-clear-contacts" type="button" class="linkish">Clear</button>
+            </div>
+            <div id="schedule-file-lists" class="shared-lists"></div>
+            <input id="schedule-contact-search" type="search" placeholder="Search schedule contacts" aria-label="Search schedule contacts">
+            <div id="schedule-contacts-preview" class="preview">
+              <p class="help">No schedule contacts yet.</p>
+            </div>
           </div>
           <div class="form-block">
             <h3 class="block-label">Scheduled sending</h3>
-            <p class="help">Gmail uses each account's own timezone. 02:00 is 02:00 on that Gmail, even when this computer is on CET. 0 minutes later keeps that same start time on every Gmail.</p>
+            <p class="help">Gmail uses each account's own timezone. 09:00 is 09:00 on that Gmail, even when this computer is on CET. The number below is how many emails each checked Gmail may have on the start date. Emails already on that date count toward it, and this job adds only what is still left. The window has to be at least one minute long for each email that Gmail will send.</p>
+            <label class="send-schedule-field schedule-send-count">Emails on the start date
+              <input id="schedule-send-count" type="number" min="1" max="500" value="20">
+            </label>
             <div class="send-schedule-apply">
-              <label class="send-schedule-field">Date
+              <label class="send-schedule-field">Start date
                 <input id="schedule-apply-date" type="date">
               </label>
-              <label class="send-schedule-field">Time
+              <label class="send-schedule-field">Start time
                 <input id="schedule-apply-time" type="time">
               </label>
-              <label class="send-schedule-field">Minutes
-                <input id="schedule-apply-gap" type="number" min="3" max="180" value="5" title="Minutes between emails from the same Gmail, plus or minus up to 3.">
+              <label class="send-schedule-field">End date
+                <input id="schedule-apply-end-date" type="date">
               </label>
-              <label class="send-schedule-field">Minutes later
-                <input id="schedule-gmail-offset" type="number" min="0" max="720" value="0" title="0 uses the same start time. Any other number starts each next Gmail that many minutes later.">
+              <label class="send-schedule-field">End time
+                <input id="schedule-apply-end-time" type="time">
               </label>
-              <button id="schedule-apply-all" type="button" class="secondary" hidden>Copy this time onto every Gmail</button>
+              <button id="schedule-apply-all" type="button" class="secondary" hidden>Copy this window onto every Gmail</button>
             </div>
             <label class="checkline" for="schedule-per-gmail">
               <input id="schedule-per-gmail" type="checkbox">
-              Set a different time on each Gmail
+              Set a different window on each Gmail
             </label>
-            <p id="schedule-shared-preview" class="help">Set the date and time once. Every checked Gmail uses it.</p>
+            <p id="schedule-shared-preview" class="help">Set the start and end once. Every checked Gmail uses that window.</p>
             <div id="send-schedule-list"></div>
           </div>
         </div>
@@ -364,12 +382,13 @@
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. Each imported file is saved. Delete file removes that file. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
+            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. An address already on the Schedule list is left out, and is removed from this list if it was already there. An address that was already sent is left out, including one already on this list. A file is not imported when every address in it was already sent. Each imported file is saved. Export shared list saves the contacts still on the list, from the front, as a CSV. Remove from list takes that file's contacts off this list. The file on your computer stays. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
             <div class="row-actions">
               <button id="import-contacts" type="button">Import shared list</button>
+              <button id="export-contacts" type="button" class="secondary">Export shared list</button>
               <button id="clear-contacts" type="button" class="linkish">Clear</button>
             </div>
             <div id="shared-file-lists" class="shared-lists"></div>
@@ -392,16 +411,12 @@
                 <option value="de">Deutsch</option>
               </select>
             </label>
-            <label class="checkline" for="mention-attachment">
-              <input id="mention-attachment" type="checkbox" checked>
-              Add the sentence about the attached resume
-            </label>
             <label class="checkline" for="use-custom-templates">
               <input id="use-custom-templates" type="checkbox">
               Use my subject and body templates
             </label>
             <div id="custom-template-editor" hidden>
-              <p class="help">Each new email picks one subject and one body at random. Search a list and click a line to read the full text. [Name] is your name, [Company] is the company, [Recipient] is the first name, and [Country] is the Country field on that Gmail. If Country is empty, any sentence that includes [Country] is removed. Leave this off to use the built-in language templates; when Country is set, those built-in bodies also add “I'm based in [Country].” as the third or fourth sentence. The same checkbox is on Business warm-up and Gmail warm-up. Warm-up replies and follow-up emails have their own lists. Import a CSV or TXT file to add many at once. In TXT, put one subject on each line, and put --- on its own line between bodies. In CSV, each row is one text. Download TXT and CSV saves sample files for both lists.</p>
+              <p class="help">Each new email picks one subject and one body at random. Search a list and click a line to read the full text. [Name] is your name, [Company] is the company, [Recipient] is the first name, and [Country] is the Country field on that Gmail. [price] and [price_unit] are the Price and Unit on that Gmail. Price starts at 3000, and Unit is USD or EUR. If Country is empty, any sentence that includes [Country] is removed. Leave this off to use the built-in language templates; when Country is set, those built-in bodies also add “I'm based in [Country].” as the third or fourth sentence. The same checkbox is on Business warm-up and Gmail warm-up. Warm-up replies and follow-up emails have their own lists. Import a CSV or TXT file to add many at once. In TXT, put one subject on each line, and put --- on its own line between bodies. In CSV, each row is one text. Download TXT and CSV saves sample files for both lists.</p>
               <label class="field" for="custom-subject-input">Subject templates
                 <span class="template-add">
                   <input id="custom-subject-input" type="text" maxlength="200" placeholder="Ready to help [Company]">
@@ -424,7 +439,7 @@
                 </div>
               </div>
               <label class="field" for="custom-body-input">Body templates
-                <textarea id="custom-body-input" rows="5" maxlength="8000" placeholder="Hello [Recipient],&#10;&#10;I am [Name] from [Country]."></textarea>
+                <textarea id="custom-body-input" rows="5" maxlength="8000" placeholder="Hello [Recipient],&#10;&#10;I am [Name] from [Country]. My rate is [price] [price_unit]."></textarea>
               </label>
               <div class="row-actions">
                 <button id="custom-body-add" type="button" class="secondary">Add body</button>
