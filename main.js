@@ -1962,9 +1962,10 @@ if (!gotLock) {
     rebuildClient();
     chromeProfiles = new ChromeProfiles({
       onStatus: (message) => log("info", message),
-      showInbox: (session, gmailIndex) => gmail.focusGmailInbox(session.debugPort, session.targetId, {
+      showInbox: (session, gmailIndex, email) => gmail.focusGmailInbox(session.debugPort, session.targetId, {
         browserWSEndpoint: session.browserWSEndpoint,
         gmailIndex,
+        email,
         focus: false,
       }),
     });

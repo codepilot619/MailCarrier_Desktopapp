@@ -55,7 +55,7 @@ const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require(".
 const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes, scheduleWindowSlots } = require("../lib/followup");
 const { addConnection, nextPeer, peerForSend, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
-const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
+const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
 const {
   MoreLoginClient,
   mergeProfileLists,
@@ -4596,6 +4596,7 @@ test("later gmail accounts use their own inbox and a visible compose button", ()
   function run(fn, href, specs, arg) {
     const nodes = specs.map(element);
     const document = {
+      title: "",
       querySelector(selector) {
         return nodes.find((node) => matches(node, selector)) || null;
       },
@@ -4748,6 +4749,125 @@ test("a stuck inbox keeps loading and adopts a new tab without taking another pr
   } finally {
     setProtectedTargetLookup(() => []);
   }
+});
+
+test("sending stays on the selected Gmail when other accounts in that browser are unchecked", async () => {
+  function fakePage(id, url) {
+    return {
+      id,
+      location: url,
+      closed: false,
+      gotos: [],
+      target() { return { _targetId: id, url: () => this.location }; },
+      url() { return this.location; },
+      on() {},
+      off() {},
+      async goto(target) {
+        this.gotos.push(String(target));
+        this.location = String(target).includes("authuser=")
+          ? "https://mail.google.com/mail/u/2/#inbox"
+          : String(target).replace("?compose=new", "");
+      },
+      async close() { this.closed = true; },
+      async bringToFront() {},
+    };
+  }
+  const operating = fakePage("op", "https://mail.google.com/mail/u/0/#inbox");
+  const unchecked = fakePage("u1", "https://mail.google.com/mail/u/1/#inbox");
+  const selected = fakePage("sel", "https://mail.google.com/mail/u/2/#inbox");
+  const pages = [operating, unchecked, selected];
+  const realBrowser = {
+    async pages() { return pages.filter((page) => !page.closed); },
+  };
+  const scoped = {
+    preservePage: true,
+    realBrowser,
+    async pages() { return operating.closed ? [] : [operating]; },
+    async newPage() { return operating; },
+  };
+  setProtectedTargetLookup(() => ["op"]);
+  try {
+    const opened = await openGmailPage(scoped, 2, true, {
+      timeout: 8000,
+      focus: false,
+      email: "third@gmail.com",
+    });
+    assert.equal(opened.page, operating);
+    assert.match(operating.url(), /\/mail\/u\/2\/#inbox/);
+    assert.equal(operating.closed, false);
+    assert.equal(selected.closed, true);
+    assert.equal(unchecked.closed, true);
+    const again = await openGmailPage(scoped, 2, true, { timeout: 8000, focus: false, email: "third@gmail.com" });
+    assert.equal(again.page, operating);
+    assert.match(operating.url(), /\/mail\/u\/2\/#inbox/);
+  } finally {
+    setProtectedTargetLookup(() => []);
+  }
+});
+
+test("a Gmail tab that lands on an unchecked account opens the selected address", async () => {
+  const targets = [];
+  const page = {
+    location: "https://mail.google.com/mail/u/0/#inbox",
+    url() { return this.location; },
+    on() {},
+    off() {},
+    async goto(target) {
+      targets.push(String(target));
+      this.location = String(target).includes("authuser=third%40gmail.com")
+        ? "https://mail.google.com/mail/u/2/#inbox"
+        : "https://mail.google.com/mail/u/0/#inbox";
+    },
+  };
+  const opened = await goToInbox(page, 2, 8000, {
+    email: "third@gmail.com",
+    browser: { preservePage: true, async pages() { return [page]; } },
+  });
+  assert.equal(opened, page);
+  assert.match(page.url(), /\/mail\/u\/2\/#inbox/);
+  assert.equal(targets[0].includes("/mail/u/2/"), true);
+  assert.equal(targets.some((target) => target.includes("authuser=third%40gmail.com")), true);
+});
+
+test("the selected Gmail inbox is open when the tab title shows that address", async () => {
+  const page = {
+    location: "https://mail.google.com/mail/#inbox",
+    url() { return this.location; },
+    async title() { return "Inbox - itsme.miljanv@gmail.com - Gmail"; },
+    on() {},
+    off() {},
+    async goto() {
+      throw new Error("should keep the inbox that is already showing the selected Gmail");
+    },
+  };
+  const opened = await goToInbox(page, 4, 5000, {
+    email: "itsme.miljanv@gmail.com",
+    browser: { async pages() { return [page]; } },
+  });
+  assert.equal(opened, page);
+});
+
+test("MoreLogin switches from the last open Gmail to the selected account", async () => {
+  const page = {
+    location: "https://mail.google.com/mail/u/9/#inbox",
+    titleText: "Inbox - unchecked@gmail.com - Gmail",
+    url() { return this.location; },
+    async title() { return this.titleText; },
+    on() {},
+    off() {},
+    async goto(target) {
+      this.location = String(target).includes("/mail/u/2/")
+        ? "https://mail.google.com/mail/u/2/#inbox"
+        : this.location;
+      if (String(target).includes("/mail/u/2/")) this.titleText = "Inbox - milijanvukadinovic22@gmail.com - Gmail";
+    },
+  };
+  const opened = await goToInbox(page, 2, 8000, {
+    email: "milijanvukadinovic22@gmail.com",
+    browser: { async pages() { return [page]; } },
+  });
+  assert.equal(opened, page);
+  assert.match(page.url(), /\/mail\/u\/2\/#inbox/);
 });
 
 test("collapsed gmail compose expands from the Maximize button", () => {

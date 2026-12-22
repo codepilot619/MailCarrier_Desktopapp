@@ -136,6 +136,38 @@ test("every open Chrome window is available when the profile list is refreshed",
   assert.equal(listed.profiles[2].debugPort, "");
 });
 
+test("sending uses the selected Gmail tab when earlier accounts in that browser are unchecked", async () => {
+  const pages = [
+    { id: "unchecked-0", type: "page", url: "https://mail.google.com/mail/u/0/#inbox", title: "Inbox - first@gmail.com - Gmail" },
+    { id: "unchecked-1", type: "page", url: "https://mail.google.com/mail/u/1/#inbox", title: "Inbox - second@gmail.com - Gmail" },
+    { id: "selected-2", type: "page", url: "https://mail.google.com/mail/u/2/#inbox", title: "Inbox - third@gmail.com - Gmail" },
+  ];
+  const opened = [];
+  const endpoint = { port: "9334", browserWSEndpoint: "ws://127.0.0.1:9334/devtools/browser/abc" };
+  const client = safeClient({
+    readEndpoint: () => endpoint,
+    readProfiles: () => [{
+      profileDirectory: "Default",
+      hintAccounts: [
+        { index: 0, email: "first@gmail.com" },
+        { index: 1, email: "second@gmail.com" },
+        { index: 2, email: "third@gmail.com" },
+      ],
+    }],
+    listHttpPages: async () => pages.map((page) => ({ ...page })),
+    listPages: async () => pages.map((page) => ({ ...page })),
+    showInbox: async (session, gmailIndex, email) => {
+      opened.push([session.targetId, gmailIndex, email]);
+    },
+    spawnChrome() {
+      throw new Error("should use the selected Gmail tab that is already open");
+    },
+  });
+  const session = await client.ensureProfile("Default", 2);
+  assert.equal(session.targetId, "selected-2");
+  assert.deepEqual(opened, [["selected-2", 2, "third@gmail.com"]]);
+});
+
 test("warming up the next Gmail in one profile reuses its tab", async () => {
   const pages = [];
   let spawns = 0;
