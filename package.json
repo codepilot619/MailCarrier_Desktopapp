@@ -1,7 +1,7 @@
 {
   "name": "mail-carrier",
   "productName": "Mail Carrier",
-  "version": "1.5.11",
+  "version": "1.5.12",
   "private": true,
   "description": "Send email through the Gmail accounts signed in to MoreLogin and Chrome profiles.",
   "author": "Mail Carrier",
@@ -44,7 +44,11 @@
       "!layout-shot.png",
       "!tree-check.png",
       "!gmail.js",
-      "!_tmp_unselected_loop.js"
+      "!_tmp_unselected_loop.js",
+      "!_tmp_delete_test.js",
+      "!_check_import.js",
+      "!_patch_import.js",
+      "!_gen_ai_bodies.js"
     ],
     "asarUnpack": [
       "**/node_modules/puppeteer-core/**",

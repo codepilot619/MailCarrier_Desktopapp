@@ -55,7 +55,7 @@ const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require(".
 const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes, scheduleWindowSlots } = require("../lib/followup");
 const { addConnection, nextPeer, peerForSend, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
-const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage } = require("../lib/gmail");
+const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, searchBoxHasQuery, waitForFollowupSearchResults, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage, WARMUP_SEARCH_TIMEOUT_MS } = require("../lib/gmail");
 const {
   MoreLoginClient,
   mergeProfileLists,
@@ -5286,6 +5286,30 @@ test("a warm-up reply lists only received one-message threads marked (w-u)", () 
     location: { hash: "#search/in:inbox+%22w-u%22" },
   });
   assert.equal(inboxScope, true);
+  assert.equal(WARMUP_SEARCH_TIMEOUT_MS, 20000);
+  assert.equal(searchBoxHasQuery('in:spam w-u', 'in:spam "w-u"'), true);
+  assert.equal(searchBoxHasQuery('in:inbox "w-u"', 'in:spam "w-u"'), false);
+});
+
+test("an empty warm-up search settles within the short empty hold", async () => {
+  const started = Date.now();
+  const page = {
+    async evaluate() {
+      return {
+        state: "empty",
+        signature: "",
+        count: 0,
+        busy: false,
+        queryText: "in:spam w-u",
+      };
+    },
+  };
+  const settled = await waitForFollowupSearchResults(page, () => false, 5000, {
+    query: 'in:spam "w-u"',
+    emptyHoldMs: 400,
+  });
+  assert.equal(settled, "empty");
+  assert.equal(Date.now() - started < 2000, true);
 });
 
 test("delete warm-up emails targets the Delete toolbar button", () => {
