@@ -55,7 +55,7 @@ const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require(".
 const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes, scheduleWindowSlots } = require("../lib/followup");
 const { addConnection, nextPeer, peerForSend, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
-const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, searchHasResultInPage, searchScopeReadyInPage, searchBoxHasQuery, waitForFollowupSearchResults, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage, WARMUP_SEARCH_TIMEOUT_MS } = require("../lib/gmail");
+const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, replyButtonPointInPage, searchHasResultInPage, searchScopeReadyInPage, searchBoxHasQuery, waitForFollowupSearchResults, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage, WARMUP_SEARCH_TIMEOUT_MS } = require("../lib/gmail");
 const {
   MoreLoginClient,
   mergeProfileLists,
@@ -5312,6 +5312,42 @@ test("an empty warm-up search settles within the short empty hold", async () => 
   assert.equal(Date.now() - started < 2000, true);
 });
 
+test("two inbox warm-up rows stay separate when only one still has a single message", () => {
+  function mailRow(subject, email, name, count) {
+    return {
+      innerText: `${name} ${subject}`,
+      textContent: `${name} ${subject}`,
+      getBoundingClientRect() {
+        return { width: 400, height: 24, left: 8, top: 20 };
+      },
+      getAttribute() { return ""; },
+      querySelector(selector) {
+        if (selector === ".bog" || selector === ".bqe" || selector === ".y6") {
+          return { textContent: subject, getAttribute() { return ""; } };
+        }
+        if (selector === "[email]") return { getAttribute: (attr) => (attr === "email" ? email : "") };
+        if (selector === ".yW") return { innerText: name, textContent: name };
+        if (selector === ".bx0") {
+          return count > 1 ? { textContent: String(count), getAttribute: () => "" } : null;
+        }
+        return null;
+      },
+    };
+  }
+  const document = {
+    querySelectorAll(selector) {
+      return selector === "tr.zA" ? [
+        mailRow("Killua — hoping to connect with Metaroom (w-u)", "killua@gmail.com", "Killua Thomas", 1),
+        mailRow("Developer looking to grow with Metaroom (w-u)", "abbas@gmail.com", "Abbas, me", 2),
+      ] : [];
+    },
+  };
+  const rows = vm.runInNewContext(`(${warmupThreadListInPage.toString()})("w-u", "archer@gmail.com")`, { document });
+  assert.equal(rows.length, 1);
+  assert.equal(String(rows[0].email), "killua@gmail.com");
+  assert.equal(Number(rows[0].count), 1);
+});
+
 test("delete warm-up emails targets the Delete toolbar button", () => {
   function button(aria, rect, toolbar, act) {
     return {
@@ -5563,6 +5599,49 @@ test("a warm-up reply counts one visible message when a hidden copy is in the pa
   };
   const count = vm.runInNewContext(`(${openedMessageCountInPage.toString()})()`, { document });
   assert.equal(count, 1);
+});
+
+test("a warm-up reply finds Gmail's Reply link on an open email", () => {
+  function node(spec) {
+    return {
+      nodeType: 1,
+      innerText: spec.text || "",
+      textContent: spec.text || "",
+      getAttribute(name) {
+        if (name === "role") return spec.role || "";
+        if (name === "aria-label") return spec.aria || "";
+        if (name === "data-tooltip") return spec.tooltip || "";
+        return "";
+      },
+      getBoundingClientRect() {
+        return spec.rect;
+      },
+      scrollIntoView() {},
+    };
+  }
+  const replyAll = node({
+    role: "link",
+    text: "Reply all",
+    rect: { width: 80, height: 32, left: 40, top: 500 },
+  });
+  const reply = node({
+    role: "link",
+    text: "Reply",
+    rect: { width: 64, height: 32, left: 40, top: 500 },
+  });
+  const document = {
+    querySelectorAll(selector) {
+      const text = String(selector);
+      if (text.includes('[role="link"]') || text.includes("span.ams.bkH")) return [replyAll, reply];
+      return [];
+    },
+  };
+  const point = vm.runInNewContext(`(${replyButtonPointInPage.toString()})()`, {
+    document,
+    window: { getComputedStyle: () => ({ visibility: "visible", display: "inline" }) },
+  });
+  assert.equal(point.x, 72);
+  assert.equal(point.y, 516);
 });
 
 test("a reply send click lands on the Send button", () => {

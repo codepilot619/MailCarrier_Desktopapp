@@ -1,7 +1,7 @@
 {
   "name": "mail-carrier",
   "productName": "Mail Carrier",
-  "version": "1.5.12",
+  "version": "1.5.13",
   "private": true,
   "description": "Send email through the Gmail accounts signed in to MoreLogin and Chrome profiles.",
   "author": "Mail Carrier",
