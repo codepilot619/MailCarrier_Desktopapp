@@ -49,7 +49,7 @@ const {
   contactListViews,
   syncContactLists,
 } = require("../lib/campaign");
-const { contactCsv, mapContactRows, parseContactFile } = require("../lib/contacts");
+const { contactCsv, filterContactsByCountry, mapContactRows, parseContactFile } = require("../lib/contacts");
 const { rememberSend, withoutSent } = require("../lib/clients");
 const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require("../lib/analyse");
 const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes, scheduleWindowSlots } = require("../lib/followup");
@@ -69,8 +69,8 @@ const { Store, businessesFromInput, contactsSentToday, countryForEmail, cvForEma
 
 const root = path.join(__dirname, "..", "..");
 
-function contact(name, email, company) {
-  return { name, email, company };
+function contact(name, email, company, country = "") {
+  return { name, email, company, country };
 }
 
 function account(envId, envName, senderName, limit = 1) {
@@ -242,43 +242,64 @@ test("merge keeps an open browser that was missing from the profile page", () =>
 
 test("contact rows accept the spreadsheet headers", () => {
   const mapped = mapContactRows([
-    { "First Name": "Ann", Email: "ann@example.com", "Company Name for Emails": "Aco" },
+    { "First Name": "Ann", Email: "ann@example.com", "Company Name for Emails": "Aco", Country: "UK" },
     { name: "Skip", "E-mail": "not-an-email", Company: "Nope" },
-    { Name: "Ben", "Email Address": "ben@example.com", "Company Name": "Bco" },
+    { Name: "Ben", "Email Address": "ben@example.com", "Company Name": "Bco", "Country Name": "US" },
     { Email: "" },
   ]);
   assert.equal(mapped.skipped, 1);
   assert.deepEqual(mapped.contacts, [
-    contact("Ann", "ann@example.com", "Aco"),
-    contact("Ben", "ben@example.com", "Bco"),
+    contact("Ann", "ann@example.com", "Aco", "UK"),
+    contact("Ben", "ben@example.com", "Bco", "US"),
   ]);
+});
+
+test("the client list can be filtered by more than one country", () => {
+  const rows = [
+    contact("Ann", "ann@example.com", "Aco", "UK"),
+    contact("Ben", "ben@example.com", "Bco", "US"),
+    contact("Cay", "cay@example.com", "Cco", "UK"),
+    contact("Dee", "dee@example.com", "Dco", "DE"),
+  ];
+  assert.deepEqual(filterContactsByCountry(rows, ["UK"]).map((row) => row.email), [
+    "ann@example.com",
+    "cay@example.com",
+  ]);
+  assert.deepEqual(filterContactsByCountry(rows, ["UK", "US"]).map((row) => row.email), [
+    "ann@example.com",
+    "ben@example.com",
+    "cay@example.com",
+  ]);
+  assert.equal(filterContactsByCountry(rows, []).length, 4);
 });
 
 test("the shared list export keeps the remaining contacts in order", () => {
   const csv = contactCsv([
-    { name: "Ann, Jr.", email: "ann@example.com", company: "A \"Co\"" },
-    { name: "Ben", email: "ben@example.com", company: "Bco" },
+    { name: "Ann, Jr.", email: "ann@example.com", company: "A \"Co\"", country: "UK" },
+    { name: "Ben", email: "ben@example.com", company: "Bco", country: "US" },
   ]);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-carrier-export-"));
   const file = path.join(dir, "shared-list.csv");
   fs.writeFileSync(file, csv, "utf8");
   const parsed = parseContactFile(file);
   assert.deepEqual(parsed.contacts, [
-    contact("Ann, Jr.", "ann@example.com", "A \"Co\""),
-    contact("Ben", "ben@example.com", "Bco"),
+    contact("Ann, Jr.", "ann@example.com", "A \"Co\"", "UK"),
+    contact("Ben", "ben@example.com", "Bco", "US"),
   ]);
   const html = fs.readFileSync(path.join(__dirname, "..", "renderer", "index.html"), "utf8");
   assert.equal(html.includes('id="export-contacts"'), true);
+  assert.equal(html.includes('id="shared-country-filter"'), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("parse a csv contact file", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-carrier-"));
   const file = path.join(dir, "contacts.csv");
-  fs.writeFileSync(file, "First Name,Email,Company Name for Emails\nJane,jane@example.com,Acme\n");
+  fs.writeFileSync(file, "First Name,Email,Company Name for Emails,Country\nJane,jane@example.com,Acme,UK\n");
   const parsed = parseContactFile(file);
   assert.equal(parsed.contacts[0].email, "jane@example.com");
   assert.equal(parsed.contacts[0].company, "Acme");
+  assert.equal(parsed.contacts[0].country, "UK");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -358,11 +379,14 @@ test("an import leaves out addresses that were already sent", () => {
 
 test("a shared import keeps the old list behind the new file", () => {
   const merged = mergeContactLists(
-    [contact("New", "new@example.com", "Nco"), contact("Ann", "ann@example.com", "Updated")],
-    [contact("Ann", "ann@example.com", "Aco"), contact("Old", "old@example.com", "Oco")]
+    [contact("New", "new@example.com", "Nco", "UK"), contact("Ann", "ann@example.com", "Updated", "US")],
+    [contact("Ann", "ann@example.com", "Aco", "DE"), contact("Old", "old@example.com", "Oco", "FR")]
   );
   assert.deepEqual(merged.map((item) => item.email), ["new@example.com", "ann@example.com", "old@example.com"]);
   assert.equal(merged[1].company, "Updated");
+  assert.equal(merged[1].country, "US");
+  assert.equal(merged[0].country, "UK");
+  assert.equal(merged[2].country, "FR");
 });
 
 test("deleting one shared contact leaves the others", () => {

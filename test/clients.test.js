@@ -18,12 +18,14 @@ test("a client record keeps the send, the follow-up, the reply, and the bounce",
     email: "Ann@Client.com",
     name: "Ann",
     company: "Acme",
+    country: "UK",
     gmail: "ada@gmail.com",
   }, 1_000);
   book = rememberFollowup(book, { email: "ann@client.com", gmail: "ada@gmail.com" }, 2_000);
   book = rememberReply(book, { email: "ann@client.com", subject: "Re: hello" }, 3_000);
   assert.equal(book["ann@client.com"].name, "Ann");
   assert.equal(book["ann@client.com"].gmail, "ada@gmail.com");
+  assert.equal(book["ann@client.com"].country, "UK");
   assert.equal(book["ann@client.com"].followups, 1);
   assert.equal(book["ann@client.com"].repliedAt, 3_000);
   book = rememberBounce(book, { email: "ann@client.com", type: "address", label: "Address not found" }, 4_000);

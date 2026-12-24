@@ -75,6 +75,80 @@ const state = {
   peerLockKey: "",
 };
 
+const countryFilterSelection = {
+  shared: new Set(),
+  schedule: new Set(),
+  clients: new Set(),
+};
+
+function normalizeContactCountry(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function countryFilterKey(value) {
+  return normalizeContactCountry(value).toLowerCase();
+}
+
+function uniqueCountryLabels(rows) {
+  const seen = new Map();
+  for (const row of rows || []) {
+    const label = normalizeContactCountry(row?.country);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (!seen.has(key)) seen.set(key, label);
+  }
+  return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: "base" }));
+}
+
+function contactMatchesCountry(contact, which) {
+  const selected = countryFilterSelection[which];
+  if (!selected || !selected.size) return true;
+  return selected.has(countryFilterKey(contact?.country));
+}
+
+function paintCountryFilter(which, rows) {
+  const root = document.getElementById(`${which}-country-filter`);
+  const menu = document.getElementById(`${which}-country-filter-menu`);
+  const summary = root?.querySelector("summary");
+  if (!root || !menu || !summary) return;
+  const labels = uniqueCountryLabels(rows);
+  const selected = countryFilterSelection[which];
+  const known = new Set(labels.map(([key]) => key));
+  for (const key of [...selected]) {
+    if (!known.has(key)) selected.delete(key);
+  }
+  if (!labels.length) {
+    root.hidden = true;
+    root.open = false;
+    selected.clear();
+    menu.replaceChildren();
+    return;
+  }
+  root.hidden = false;
+  summary.textContent = selected.size ? `Country (${selected.size})` : "Country";
+  menu.replaceChildren();
+  labels.forEach(([key, label]) => {
+    const line = el("label", "country-filter-option");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = selected.has(key);
+    box.addEventListener("change", () => {
+      if (box.checked) selected.add(key);
+      else selected.delete(key);
+      if (which === "clients") renderClientTable();
+      else if (which === "schedule") {
+        renderScheduleShared();
+        syncButtons();
+      } else {
+        renderContacts();
+        syncButtons();
+      }
+    });
+    line.append(box, document.createTextNode(label));
+    menu.append(line);
+  });
+}
+
 function tabKind(tab = state.tab) {
   if (tab === "warmup") return "warmup";
   if (tab === "peer") return "peer-warmup";
@@ -550,6 +624,11 @@ function bindStaticEvents() {
   document.getElementById("shared-contact-search").addEventListener("input", () => {
     renderContacts();
     syncButtons();
+  });
+  document.addEventListener("click", (event) => {
+    document.querySelectorAll("details.country-filter").forEach((node) => {
+      if (!node.contains(event.target)) node.open = false;
+    });
   });
   document.getElementById("open-selected").addEventListener("click", openSelected);
   document.getElementById("read-gmail").addEventListener("click", readSelectedGmail);
@@ -2892,19 +2971,26 @@ function renderClientTable() {
   const table = document.getElementById("clients-table");
   table.replaceChildren();
   const rows = Object.values(state.clients || {}).sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0));
+  paintCountryFilter("clients", rows);
+  const shown = rows.filter((record) => contactMatchesCountry(record, "clients"));
   if (!rows.length) {
     table.append(el("p", "help", "No client record yet."));
     return;
   }
+  if (!shown.length) {
+    table.append(el("p", "help", "No client record matches that country."));
+    return;
+  }
   const grid = document.createElement("table");
   const head = document.createElement("tr");
-  ["Client", "Gmail", "Status"].forEach((label) => head.append(el("th", "", label)));
+  ["Client", "Gmail", "Country", "Status"].forEach((label) => head.append(el("th", "", label)));
   grid.append(head);
-  rows.slice(0, 200).forEach((record) => {
+  shown.slice(0, 200).forEach((record) => {
     const line = document.createElement("tr");
     line.append(
       el("td", "", record.email),
       el("td", "", record.gmail || ""),
+      el("td", "", record.country || ""),
       el("td", "", clientStatus(record))
     );
     grid.append(line);
@@ -3235,9 +3321,12 @@ function renderScheduleShared() {
   preview.replaceChildren();
   const query = String(document.getElementById("schedule-contact-search")?.value || "").trim().toLowerCase();
   const rows = Array.isArray(state.scheduleContacts) ? state.scheduleContacts : [];
-  const shown = query
-    ? rows.filter((contact) => `${contact.name || ""} ${contact.email || ""} ${contact.company || ""}`.toLowerCase().includes(query))
-    : rows;
+  paintCountryFilter("schedule", rows);
+  const shown = rows.filter((contact) => {
+    if (!contactMatchesCountry(contact, "schedule")) return false;
+    if (!query) return true;
+    return `${contact.name || ""} ${contact.email || ""} ${contact.company || ""} ${contact.country || ""}`.toLowerCase().includes(query);
+  });
   if (!rows.length) {
     preview.append(el("p", "help", "No schedule contacts yet."));
     return;
@@ -3250,7 +3339,7 @@ function renderScheduleShared() {
   table.className = "shared-contacts";
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["Name", "Email", "Company", ""].forEach((label) => headRow.append(el("th", "", label)));
+  ["Name", "Email", "Company", "Country", ""].forEach((label) => headRow.append(el("th", "", label)));
   thead.append(headRow);
   const tbody = document.createElement("tbody");
   shown.forEach((contact) => {
@@ -3259,13 +3348,13 @@ function renderScheduleShared() {
     const remove = button("linkish delete-contact", "Delete");
     remove.addEventListener("click", () => deleteSharedContact(contact.email, "schedule"));
     removeCell.append(remove);
-    row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), removeCell);
+    row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), el("td", "", contact.country), removeCell);
     tbody.append(row);
   });
   table.append(thead, tbody);
   const noun = rows.length === 1 ? "schedule contact" : "schedule contacts";
-  const matched = query && shown.length !== rows.length ? ` · ${shown.length} shown` : "";
-  preview.append(el("p", "help", `${rows.length} ${noun}${matched}`), table);
+  const filtered = shown.length !== rows.length ? ` · ${shown.length} shown` : "";
+  preview.append(el("p", "help", `${rows.length} ${noun}${filtered}`), table);
 }
 
 function renderContacts() {
@@ -3278,9 +3367,12 @@ function renderContacts() {
   if (!preview) return;
   preview.replaceChildren();
   const query = sharedContactQuery();
-  const shown = query
-    ? state.contacts.filter((contact) => `${contact.name || ""} ${contact.email || ""} ${contact.company || ""}`.toLowerCase().includes(query))
-    : state.contacts;
+  paintCountryFilter("shared", state.contacts);
+  const shown = state.contacts.filter((contact) => {
+    if (!contactMatchesCountry(contact, "shared")) return false;
+    if (!query) return true;
+    return `${contact.name || ""} ${contact.email || ""} ${contact.company || ""} ${contact.country || ""}`.toLowerCase().includes(query);
+  });
   if (!state.contacts.length) {
     preview.append(el("p", "help", "No shared contacts yet."));
   } else if (!shown.length) {
@@ -3290,7 +3382,7 @@ function renderContacts() {
     table.className = "shared-contacts";
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["Name", "Email", "Company", ""].forEach((label) => headRow.append(el("th", "", label)));
+    ["Name", "Email", "Company", "Country", ""].forEach((label) => headRow.append(el("th", "", label)));
     thead.append(headRow);
     const tbody = document.createElement("tbody");
     shown.forEach((contact) => {
@@ -3299,13 +3391,13 @@ function renderContacts() {
       const remove = button("linkish delete-contact", "Delete");
       remove.addEventListener("click", () => deleteSharedContact(contact.email));
       removeCell.append(remove);
-      row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), removeCell);
+      row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), el("td", "", contact.country), removeCell);
       tbody.append(row);
     });
     table.append(thead, tbody);
     const noun = state.contacts.length === 1 ? "shared contact" : "shared contacts";
-    const matched = query && shown.length !== state.contacts.length ? ` · ${shown.length} shown` : "";
-    preview.append(el("p", "help", `${state.contacts.length} ${noun}${matched}`), table);
+    const filtered = shown.length !== state.contacts.length ? ` · ${shown.length} shown` : "";
+    preview.append(el("p", "help", `${state.contacts.length} ${noun}${filtered}`), table);
   }
   const lists = contactLists();
   if (!lists.length) return;

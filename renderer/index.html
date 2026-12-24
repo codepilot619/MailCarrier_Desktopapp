@@ -344,7 +344,13 @@
               <button id="schedule-clear-contacts" type="button" class="linkish">Clear</button>
             </div>
             <div id="schedule-file-lists" class="shared-lists"></div>
-            <input id="schedule-contact-search" type="search" placeholder="Search schedule contacts" aria-label="Search schedule contacts">
+            <div class="contact-toolbar">
+              <input id="schedule-contact-search" type="search" placeholder="Search schedule contacts" aria-label="Search schedule contacts">
+              <details class="country-filter" id="schedule-country-filter" hidden>
+                <summary>Country</summary>
+                <div class="country-filter-menu" id="schedule-country-filter-menu"></div>
+              </details>
+            </div>
             <div id="schedule-contacts-preview" class="preview">
               <p class="help">No schedule contacts yet.</p>
             </div>
@@ -382,7 +388,7 @@
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. An address already on the Schedule list is left out, and is removed from this list if it was already there. An address that was already sent is left out, including one already on this list. A file is not imported when every address in it was already sent. Each imported file is saved. Export shared list saves the contacts still on the list, from the front, as a CSV. Remove from list takes that file's contacts off this list. The file on your computer stays. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
+            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list reads Country from the Country column. Filter the list by one or more countries; UK shows only clients whose country is UK. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. An address already on the Schedule list is left out, and is removed from this list if it was already there. An address that was already sent is left out, including one already on this list. A file is not imported when every address in it was already sent. Each imported file is saved. Export shared list saves the contacts still on the list, from the front, as a CSV. Remove from list takes that file's contacts off this list. The file on your computer stays. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
@@ -392,7 +398,13 @@
               <button id="clear-contacts" type="button" class="linkish">Clear</button>
             </div>
             <div id="shared-file-lists" class="shared-lists"></div>
-            <input id="shared-contact-search" type="search" placeholder="Search shared contacts" aria-label="Search shared contacts">
+            <div class="contact-toolbar">
+              <input id="shared-contact-search" type="search" placeholder="Search shared contacts" aria-label="Search shared contacts">
+              <details class="country-filter" id="shared-country-filter" hidden>
+                <summary>Country</summary>
+                <div class="country-filter-menu" id="shared-country-filter-menu"></div>
+              </details>
+            </div>
             <p id="client-summary" class="help">No client record yet.</p>
             <div class="row-actions">
               <button id="client-show" type="button" class="secondary">Show client record</button>
@@ -481,7 +493,7 @@
           </div>
           <details class="more">
             <summary>Lists, columns, and send times</summary>
-            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. A Gmail with its own list stays on that list. A contact leaves that list after it is sent once. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
+            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. Country. A Gmail with its own list stays on that list. A contact leaves that list after it is sent once. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
           </details>
         </div>
       </div>
@@ -579,6 +591,12 @@
     <div class="modal connections-modal" role="dialog" aria-modal="true" aria-labelledby="clients-title">
       <h2 id="clients-title">Client record</h2>
       <p class="help">Each row is a person this app emailed. A bounced address is left off the next client send and the next follow-up. A reply is left off the next follow-up.</p>
+      <div class="contact-toolbar">
+        <details class="country-filter" id="clients-country-filter" hidden>
+          <summary>Country</summary>
+          <div class="country-filter-menu" id="clients-country-filter-menu"></div>
+        </details>
+      </div>
       <div id="clients-table" class="connections-table"></div>
       <div class="modal-actions">
         <button id="clients-close" type="button" class="secondary">Close</button>
