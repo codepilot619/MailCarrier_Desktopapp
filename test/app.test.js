@@ -5790,6 +5790,71 @@ test("a warm-up reply finds Gmail's Reply link on an open email", () => {
   assert.equal(point.y, 516);
 });
 
+test("a warm-up reply finds the Reply pill under the open message, not inside the body", () => {
+  function node(spec) {
+    return {
+      nodeType: 1,
+      className: spec.className || "",
+      innerText: spec.text || "",
+      textContent: spec.text || "",
+      parentElement: spec.parent || null,
+      closest(selector) {
+        if (String(selector).includes(".gA") && this.className === "gA-reply") return this;
+        return null;
+      },
+      getAttribute(name) {
+        if (name === "role") return spec.role || "";
+        if (name === "aria-label") return spec.aria || spec.text || "";
+        if (name === "class") return this.className;
+        return "";
+      },
+      getBoundingClientRect() {
+        return spec.rect;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      scrollIntoView() {
+        this.scrolled = true;
+      },
+    };
+  }
+  const footerReply = node({
+    role: "button",
+    text: "Reply",
+    className: "gA-reply",
+    rect: { width: 90, height: 36, left: 80, top: 620 },
+  });
+  const body = node({
+    className: "adn",
+    rect: { width: 640, height: 280, left: 40, top: 120 },
+  });
+  const thread = {
+    querySelectorAll(selector) {
+      const text = String(selector);
+      if (text.includes("div.adn") || text.includes("div.gs")) return [body];
+      if (text.includes('[role="button"]') || text.includes("Reply")) return [footerReply];
+      return [];
+    },
+  };
+  body.parentElement = thread;
+  const document = {
+    querySelector(selector) {
+      return selector === '[role="main"]' ? thread : null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  const point = vm.runInNewContext(`(${replyButtonPointInPage.toString()})()`, {
+    document,
+    window: { getComputedStyle: () => ({ visibility: "visible", display: "inline", opacity: "1" }) },
+  });
+  assert.equal(point.x, 125);
+  assert.equal(point.y, 638);
+  assert.equal(footerReply.scrolled, true);
+});
+
 test("a warm-up reply skips a disabled Reply control", () => {
   function node(spec) {
     return {
@@ -6152,6 +6217,41 @@ test("a reply searches the exact email and does not open a newer different one",
   });
   assert.equal(toolbarPoint.y, 84);
   assert.equal(toolbarNotSpam.scrolled, true);
+  const innerNotSpam = spamButton("Report not spam", 128);
+  innerNotSpam.rect = { width: 110, height: 24, left: 680, top: 128 };
+  const wideBanner = {
+    nodeType: 1,
+    innerText: "This message is in Spam. Report not spam",
+    textContent: "This message is in Spam. Report not spam",
+    getAttribute(name) {
+      return name === "role" ? "alert" : "";
+    },
+    getBoundingClientRect() {
+      return { width: 800, height: 40, left: 20, top: 120 };
+    },
+    querySelectorAll() {
+      return [innerNotSpam];
+    },
+    scrollIntoView() {
+      this.scrolled = true;
+    },
+  };
+  const bannerDocument = {
+    querySelectorAll(selector) {
+      const text = String(selector);
+      if (text.includes('[role="alert"]')) return [wideBanner];
+      if (text.includes("button") || text.includes("link") || text.includes("aria-label")) return [wideBanner, innerNotSpam];
+      return [];
+    },
+  };
+  const bannerPoint = vm.runInNewContext(`(${reportNotSpamPointInPage.toString()})()`, {
+    document: bannerDocument,
+    window: spamWindow,
+  });
+  assert.equal(bannerPoint.x, 728);
+  assert.equal(bannerPoint.y, 140);
+  assert.equal(innerNotSpam.scrolled, true);
+  assert.equal(wideBanner.scrolled, undefined);
   spamDocument.body.innerText = "Conversation unmarked as spam.";
   assert.equal(vm.runInNewContext(`(${notSpamClearedInPage.toString()})()`, {
     document: spamDocument,
