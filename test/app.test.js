@@ -5708,9 +5708,14 @@ test("another Chrome profile tab stays open while a leftover mailbox tab closes"
 });
 
 test("a warm-up reply counts one visible message when a hidden copy is in the page", () => {
-  function node(size) {
+  function node(size, className = "") {
     return {
       nodeType: 1,
+      className,
+      getAttribute(name) {
+        if (name === "class") return className;
+        return "";
+      },
       getBoundingClientRect() {
         return { width: size, height: size, left: 0, top: 0 };
       },
@@ -5718,7 +5723,7 @@ test("a warm-up reply counts one visible message when a hidden copy is in the pa
   }
   const document = {
     querySelectorAll(selector) {
-      return selector === "div.adn" ? [node(40), node(0)] : [];
+      return selector === "div.adn" ? [node(40, "adn ads"), node(0), node(80, "adn adf")] : [];
     },
   };
   const count = vm.runInNewContext(`(${openedMessageCountInPage.toString()})()`, { document });
@@ -5753,10 +5758,27 @@ test("a warm-up reply finds Gmail's Reply link on an open email", () => {
     text: "Reply",
     rect: { width: 64, height: 32, left: 40, top: 500 },
   });
+  const chatReply = node({
+    role: "link",
+    text: "Reply",
+    rect: { width: 64, height: 32, left: 40, top: 900 },
+  });
   const document = {
+    querySelector(selector) {
+      if (selector === '[role="main"]') {
+        return {
+          querySelectorAll(inner) {
+            const text = String(inner);
+            if (text.includes('[role="link"]') || text.includes("span.ams.bkH")) return [replyAll, reply];
+            return [];
+          },
+        };
+      }
+      return null;
+    },
     querySelectorAll(selector) {
       const text = String(selector);
-      if (text.includes('[role="link"]') || text.includes("span.ams.bkH")) return [replyAll, reply];
+      if (text.includes('[role="link"]') || text.includes("span.ams.bkH")) return [replyAll, reply, chatReply];
       return [];
     },
   };
@@ -6097,6 +6119,39 @@ test("a reply searches the exact email and does not open a newer different one",
   assert.equal(readyPoint.y, 194);
   assert.equal(readyNotSpam.scrolled, true);
   assert.equal(disabledNotSpam.scrolled, undefined);
+  const toolbarNotSpam = spamButton("Report not spam", 70);
+  const otherNotSpam = spamButton("Report not spam", 900);
+  const scopedSpamDocument = {
+    querySelector(selector) {
+      if (selector === '[gh="mtb"]') {
+        return {
+          querySelectorAll() {
+            return [toolbarNotSpam];
+          },
+        };
+      }
+      if (selector === '[role="main"]') {
+        return {
+          querySelector() {
+            return null;
+          },
+          querySelectorAll() {
+            return [otherNotSpam];
+          },
+        };
+      }
+      return null;
+    },
+    querySelectorAll() {
+      return [otherNotSpam, toolbarNotSpam];
+    },
+  };
+  const toolbarPoint = vm.runInNewContext(`(${reportNotSpamPointInPage.toString()})()`, {
+    document: scopedSpamDocument,
+    window: spamWindow,
+  });
+  assert.equal(toolbarPoint.y, 84);
+  assert.equal(toolbarNotSpam.scrolled, true);
   spamDocument.body.innerText = "Conversation unmarked as spam.";
   assert.equal(vm.runInNewContext(`(${notSpamClearedInPage.toString()})()`, {
     document: spamDocument,
