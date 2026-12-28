@@ -34,7 +34,11 @@
   </div>
 
   <nav id="jobs" class="jobs" aria-label="Jobs. Each one runs on its own.">
-    <button id="job-warmup" class="job is-current" type="button" data-tab="warmup" aria-pressed="true">
+    <button id="job-dashboard" class="job is-current" type="button" data-tab="dashboard" aria-pressed="true">
+      <span class="job-top"><span class="job-name">Dashboard</span><span class="job-state">Ready</span></span>
+      <span class="job-detail">Today's send numbers</span>
+    </button>
+    <button id="job-warmup" class="job" type="button" data-tab="warmup" aria-pressed="false">
       <span class="job-top"><span class="job-name">Business</span><span class="job-state">Ready</span></span>
       <span class="job-detail">Warm up one business inbox</span>
     </button>
@@ -45,10 +49,6 @@
     <button id="job-followup" class="job" type="button" data-tab="followup" aria-pressed="false">
       <span class="job-top"><span class="job-name">Follow-up</span><span class="job-state">Ready</span></span>
       <span class="job-detail">Reply to mail you already sent</span>
-    </button>
-    <button id="job-analyse" class="job" type="button" data-tab="analyse" aria-pressed="false">
-      <span class="job-top"><span class="job-name">Analyse</span><span class="job-state">Ready</span></span>
-      <span class="job-detail">Read delivery reports in sent mail</span>
     </button>
     <button id="job-contacts" class="job" type="button" data-tab="contacts" aria-pressed="false">
       <span class="job-top"><span class="job-name">Contacts</span><span class="job-state">Ready</span></span>
@@ -63,16 +63,46 @@
   <main>
     <section class="panel job-panel">
       <div class="tabs campaign-tabs visually-hidden" role="tablist" aria-hidden="true">
-        <button id="tab-warmup" type="button" role="tab" aria-selected="true" aria-controls="pane-warmup" title="Warm up using a business email">Business<span class="tab-pip" data-state="idle" hidden></span></button>
+        <button id="tab-dashboard" type="button" role="tab" aria-selected="true" aria-controls="pane-dashboard" title="Today's sends and leftover clients">Dashboard<span class="tab-pip" data-state="idle" hidden></span></button>
+        <button id="tab-warmup" type="button" role="tab" aria-selected="false" aria-controls="pane-warmup" title="Warm up using a business email">Business<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-peer" type="button" role="tab" aria-selected="false" aria-controls="pane-peer" title="Warm up between Gmail accounts">Gmail<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-followup" type="button" role="tab" aria-selected="false" aria-controls="pane-followup" title="Follow up on emails sent on a chosen day">Follow-up<span class="tab-pip" data-state="idle" hidden></span></button>
-        <button id="tab-analyse" type="button" role="tab" aria-selected="false" aria-controls="pane-analyse" title="Read Mail Delivery Subsystem reports in sent mail">Analyse<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-contacts" type="button" role="tab" aria-selected="false" aria-controls="pane-contacts" title="Send to client lists">Contacts<span class="tab-pip" data-state="idle" hidden></span></button>
         <button id="tab-schedule" type="button" role="tab" aria-selected="false" aria-controls="pane-schedule" title="Schedule client emails in Gmail">Schedule<span class="tab-pip" data-state="idle" hidden></span></button>
       </div>
       <p id="last-history" class="history"></p>
       <div class="panel-body">
-        <div id="pane-warmup" role="tabpanel">
+        <div id="pane-dashboard" role="tabpanel">
+          <div class="pane-intro">
+            <h2 class="pane-title">Dashboard</h2>
+          </div>
+          <div id="dashboard-stats" class="dashboard-stats"></div>
+          <div class="dashboard-charts">
+            <div class="dashboard-chart-head">
+              <h3 class="block-label">Sends</h3>
+              <div class="dashboard-chart-tools">
+                <div id="dashboard-chart-range" class="dashboard-chart-range" role="tablist" aria-label="Chart range">
+                  <button type="button" data-range="day" aria-pressed="true">Day</button>
+                  <button type="button" data-range="week" aria-pressed="false">Week</button>
+                  <button type="button" data-range="month" aria-pressed="false">Month</button>
+                </div>
+                <div class="dashboard-chart-nav">
+                  <button id="dashboard-chart-earlier" type="button" class="secondary">Earlier</button>
+                  <span id="dashboard-chart-period"></span>
+                  <button id="dashboard-chart-later" type="button" class="secondary">Later</button>
+                </div>
+              </div>
+            </div>
+            <div id="dashboard-chart" class="dashboard-chart"></div>
+            <p id="dashboard-chart-legend" class="help dashboard-chart-legend"></p>
+          </div>
+          <div class="form-block dashboard-live">
+            <h3 class="block-label">Live jobs</h3>
+            <div id="dashboard-jobs"></div>
+          </div>
+        </div>
+
+        <div id="pane-warmup" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Business warm-up</h2>
             <p class="help">Add business inboxes, pick one recipient, then start. Each checked Gmail sends that inbox one email. Click a Gmail to see its send record.</p>
@@ -121,7 +151,7 @@
         <div id="pane-peer" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Gmail warm-up</h2>
-            <p class="help">Checked Gmail accounts email each other once, then reply. Connections stay until you clear them. Click a Gmail to see its send record, including replies. Delete emails runs as its own job thread: it searches Inbox only for conversations that already have the warm-up index and a reply (2 or more messages), opens each one, then clicks the top toolbar Delete. Free profiles can delete while other jobs run. Pause and Resume work like the other jobs.</p>
+            <p class="help">Checked Gmails email each other, then reply. Delete emails is a separate job.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Connections</h3>
@@ -219,7 +249,7 @@
         <div id="pane-followup" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Follow-up</h2>
-            <p class="help">Reply to mail sent in this period. A date on a browser sets that sent period on every Gmail in it. A period on a Gmail row overrides it. {sender} and [Name] are that Gmail's first name. [Country] is the Country field on that Gmail. Click a Gmail to see its send record.</p>
+            <p class="help">Reply to mail sent in this period. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">One-shot follow-up</h3>
@@ -303,32 +333,10 @@
           </details>
         </div>
 
-        <div id="pane-analyse" role="tabpanel" hidden>
-          <div class="pane-intro">
-            <h2 class="pane-title">Analyse delivery</h2>
-            <p class="help">Checked Gmail accounts open, search sent mail for this period, and read messages from Mail Delivery Subsystem.</p>
-          </div>
-          <div class="form-block">
-            <h3 class="block-label">Search window</h3>
-            <div class="split">
-              <label class="field" for="analyse-from">From
-                <input id="analyse-from" type="date">
-              </label>
-              <label class="field" for="analyse-to">To
-                <input id="analyse-to" type="date">
-              </label>
-            </div>
-            <label class="field" for="analyse-limit">Sent emails to open on each Gmail
-              <input id="analyse-limit" type="number" min="1" max="200" value="40">
-            </label>
-            <p class="help">Each opened email is checked for a delivery report. Click a Gmail to see its counts, client emails, and first names.</p>
-          </div>
-        </div>
-
         <div id="pane-schedule" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Schedule</h2>
-            <p class="help">Check the Gmail accounts here. Set a start and an end once. Every checked Gmail uses that window. Each email from a Gmail is placed at a random minute between its start and its end, at least 10 minutes after the previous email from that Gmail. Each browser schedules at the same time. Gmail accounts in one browser still go one after another, with no extra wait between them. A Gmail with its own list uses that list. The others use the shared list you choose below, from the front. An address already on the Schedule list stays once, in the new file's position. An address already on the Contacts list is left out, and is removed from the Schedule list if it was already there. These checks are separate from Contacts. Start Sending Emails on Contacts still sends now.</p>
+            <p class="help">Set one start and end for every checked Gmail. Emails land at random times in that window, at least 10 minutes apart. Contacts still sends now.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
@@ -337,7 +345,7 @@
               <button id="schedule-source-contacts" type="button" role="tab" aria-selected="true">Contacts list</button>
             </div>
             <p id="schedule-source-note" class="help">Scheduling uses the Contacts shared list, from the front.</p>
-            <p class="help">Import shared list leaves out an address that was already sent. A file is not imported when every address in it was already sent. Addresses already on this list that were sent are removed too.</p>
+            <p class="help">Import skips addresses that were already sent. Country filter limits who is scheduled.</p>
             <div class="row-actions">
               <button id="schedule-import-contacts" type="button">Import shared list</button>
               <button id="schedule-export-contacts" type="button" class="secondary">Export shared list</button>
@@ -357,7 +365,7 @@
           </div>
           <div class="form-block">
             <h3 class="block-label">Scheduled sending</h3>
-            <p class="help">Gmail uses each account's own timezone. 09:00 is 09:00 on that Gmail, even when this computer is on CET. The number below is how many emails each checked Gmail may have on the start date. Emails already on that date count toward it, and this job adds only what is still left. The window has to be at least one minute long for each email that Gmail will send.</p>
+            <p class="help">Times follow that Gmail's timezone. The number is how many emails each Gmail may have on the start date.</p>
             <label class="send-schedule-field schedule-send-count">Emails on the start date
               <input id="schedule-send-count" type="number" min="1" max="500" value="20">
             </label>
@@ -388,7 +396,7 @@
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmail accounts without their own list use this shared list. Each shared client is assigned to only one of those Gmails. Import shared list reads Country from the Country column. Filter the list by one or more countries; UK shows only clients whose country is UK. Import shared list puts the new file at the front and keeps the contacts already there. An address already on the list stays once, in that new position. An address already on the Schedule list is left out, and is removed from this list if it was already there. An address that was already sent is left out, including one already on this list. A file is not imported when every address in it was already sent. Each imported file is saved. Export shared list saves the contacts still on the list, from the front, as a CSV. Remove from list takes that file's contacts off this list. The file on your computer stays. Delete on a row removes that contact. Clear removes every shared contact. Import a list on a Gmail when that account should email different people. Click a Gmail to see its send record.</p>
+            <p class="help">Gmails without their own list use this shared list. Filter by country to send only those clients. Import skips sent addresses.</p>
           </div>
           <div class="form-block">
             <h3 class="block-label">Shared list</h3>
@@ -428,7 +436,7 @@
               Use my subject and body templates
             </label>
             <div id="custom-template-editor" hidden>
-              <p class="help">Each new email picks one subject and one body at random. Search a list and click a line to read the full text. [Name] is your name, [Company] is the company, [Recipient] is the first name, and [Country] is the Country field on that Gmail. [price] and [price_unit] are the Price and Unit on that Gmail. Price starts at 3000, and Unit is USD or EUR. If Country is empty, any sentence that includes [Country] is removed. Leave this off to use the built-in language templates; when Country is set, those built-in bodies also add “I'm based in [Country].” as the third or fourth sentence. The same checkbox is on Business warm-up and Gmail warm-up. Warm-up replies and follow-up emails have their own lists. Import a CSV or TXT file to add many at once. In TXT, put one subject on each line, and put --- on its own line between bodies. In CSV, each row is one text. Download TXT and CSV saves sample files for both lists.</p>
+              <p class="help">Each email picks one subject and one body at random. [Name], [Company], [Recipient], [Country], [price], and [price_unit] fill from that Gmail and client. Import CSV or TXT to add many.</p>
               <label class="field" for="custom-subject-input">Subject templates
                 <span class="template-add">
                   <input id="custom-subject-input" type="text" maxlength="200" placeholder="Ready to help [Company]">
@@ -482,7 +490,7 @@
                 <span id="interval-time-hint" class="time-hint">10 min</span>
               </span>
             </label>
-            <p class="help">After a Gmail sends one email, it waits this long before its next person. Other accounts can still send during the wait. If one email hits an error, sending continues with the next person.</p>
+            <p class="help">Wait after each email from the same Gmail. Other Gmails can still send.</p>
             <label class="field" for="between-accounts">Seconds between Gmail accounts
               <span class="time-line">
                 <input id="between-accounts" type="number" min="10" max="86400" value="10">
@@ -493,7 +501,7 @@
           </div>
           <details class="more">
             <summary>Lists, columns, and send times</summary>
-            <p class="help">CSV, Excel, and other spreadsheets work. Headers: First Name, Name, or Full Name. Email, Email Address, or E-mail. Company Name for Emails, Company Name, or Company. Country. A Gmail with its own list stays on that list. A contact leaves that list after it is sent once. Every other selected Gmail uses the shared list. Shared clients are split across those Gmails so each client is emailed by only one Gmail. Max is how many clients that Gmail may send today; a job only uses what is still left after earlier sends the same day. Leftover shared clients stay in the shared list for another job. Check Send at a time on a Gmail when it should wait. That time is required. Leave it unchecked and that Gmail sends when you press Start.</p>
+            <p class="help">CSV or Excel headers: First Name, Email, Company, Country. Shared clients are split across Gmails that have no own list. Max is today's send cap for that Gmail.</p>
           </details>
         </div>
       </div>
@@ -505,7 +513,6 @@
           <button id="peer-warmup-start" type="button" hidden disabled>Start Gmail warm-up</button>
           <button id="peer-delete-emails" type="button" class="secondary" hidden disabled>Delete emails</button>
           <button id="followup-start" type="button" hidden disabled>Start follow-up</button>
-          <button id="analyse-start" type="button" hidden disabled>Start analysing</button>
           <button id="start" type="button" hidden disabled>Start Sending Emails</button>
           <button id="send-schedule" type="button" hidden disabled>Schedule sending</button>
           <button id="pause" type="button" class="secondary" hidden>Pause</button>
@@ -566,6 +573,17 @@
     <ol id="log"></ol>
   </section>
 
+  <div id="dashboard-list-modal" class="modal-backdrop" hidden>
+    <div class="modal connections-modal dashboard-list-modal" role="dialog" aria-modal="true" aria-labelledby="dashboard-list-title">
+      <h2 id="dashboard-list-title">List</h2>
+      <p id="dashboard-list-note" class="help"></p>
+      <div id="dashboard-list-body" class="connections-table"></div>
+      <div class="modal-actions">
+        <button id="dashboard-list-close" type="button" class="secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="send-log-modal" class="modal-backdrop" hidden>
     <div class="modal connections-modal" role="dialog" aria-modal="true" aria-labelledby="send-log-modal-title">
       <h2 id="send-log-modal-title">Sent</h2>
@@ -573,16 +591,6 @@
       <div id="send-log-modal-body" class="analyse-results"></div>
       <div class="modal-actions">
         <button id="send-log-modal-close" type="button" class="secondary">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="analyse-modal" class="modal-backdrop" hidden>
-    <div class="modal connections-modal" role="dialog" aria-modal="true" aria-labelledby="analyse-modal-title">
-      <h2 id="analyse-modal-title">Delivery reports</h2>
-      <div id="analyse-modal-body" class="analyse-results"></div>
-      <div class="modal-actions">
-        <button id="analyse-modal-close" type="button" class="secondary">Close</button>
       </div>
     </div>
   </div>

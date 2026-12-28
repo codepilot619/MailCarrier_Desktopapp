@@ -289,6 +289,25 @@ test("the shared list export keeps the remaining contacts in order", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "renderer", "index.html"), "utf8");
   assert.equal(html.includes('id="export-contacts"'), true);
   assert.equal(html.includes('id="shared-country-filter"'), true);
+  assert.equal(html.includes('id="job-dashboard"'), true);
+  assert.equal(html.includes('id="pane-dashboard"'), true);
+  assert.equal(html.includes('id="dashboard-stats"'), true);
+  assert.equal(html.includes('id="dashboard-jobs"'), true);
+  assert.equal(html.includes('id="dashboard-gmails"'), false);
+  assert.equal(html.includes('id="dashboard-strip"'), false);
+  assert.ok(html.indexOf('id="job-dashboard"') < html.indexOf('id="job-warmup"'));
+  assert.equal(html.includes('id="job-analyse"'), false);
+  assert.equal(html.includes('id="tab-analyse"'), false);
+  assert.equal(html.includes('id="pane-analyse"'), false);
+  assert.equal(html.includes('id="analyse-start"'), false);
+  assert.equal(html.includes('id="dashboard-detail"'), false);
+  assert.equal(html.includes('id="dashboard-list-modal"'), true);
+  assert.equal(html.includes('id="dashboard-chart"'), true);
+  assert.equal(html.includes('id="dashboard-jobs"'), true);
+  const renderer = fs.readFileSync(path.join(__dirname, "..", "renderer", "renderer.js"), "utf8");
+  assert.equal(renderer.includes("function renderDashboard"), true);
+  assert.equal(renderer.includes("function removeCampaign"), true);
+  assert.equal(renderer.includes("dashboard-job-actions"), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -1404,7 +1423,11 @@ test("follow-up and warm-up keep a send count for each Gmail on each date", () =
     "2026-11-12|2026-11-12|2026-11-19": 1,
     "2026-11-01|2026-11-10|2026-11-18": 2,
   });
-  assert.deepEqual(data.sendLog.warmup["ada@gmail.com"], { sent: 1, replies: 1 });
+  assert.deepEqual(data.sendLog.warmup["ada@gmail.com"], {
+    sent: 1,
+    replies: 1,
+    days: { "2026-11-18": { sent: 1, replies: 1 } },
+  });
   assert.deepEqual(data.sendLog.contacts["ada@gmail.com"], { "2026-11-18": 1 });
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-carrier-"));
@@ -1417,7 +1440,11 @@ test("follow-up and warm-up keep a send count for each Gmail on each date", () =
   };
   store.save();
   const again = new Store(file);
-  assert.deepEqual(again.data.sendLog.warmup["ada@gmail.com"], { sent: 5, replies: 0 });
+  assert.deepEqual(again.data.sendLog.warmup["ada@gmail.com"], {
+    sent: 5,
+    replies: 0,
+    days: { "2026-11-17": { sent: 5, replies: 0 } },
+  });
   assert.equal(again.data.sendLog.followup["ada@gmail.com"]["||2026-11-16"], 4);
   assert.equal(again.data.sendLog.followup.junk, undefined);
   assert.equal(again.data.sendLog.peer, undefined);
@@ -2061,6 +2088,24 @@ test("business warm-up, gmail warm-up, follow-up, and sending can run together",
   assert.ok(starts.some((item) => item.startsWith("followup:")));
 });
 
+test("the hub can remove a saved job", () => {
+  const store = memoryStore();
+  const campaign = createWarmupCampaign({
+    email: "biz@co.com",
+    company: "Biz",
+    clientName: "Biz",
+    accounts: [{ ...account("a", "Alpha", "Ada"), email: "a@gmail.com", limit: 1 }],
+    intervalSeconds: 3,
+    language: "en",
+  });
+  campaign.status = "paused";
+  store.data.campaigns = { warmup: campaign, jobs: { [campaign.id]: campaign } };
+  const hub = new CampaignHub({ store, sleep: async () => true });
+  hub.remove("warmup", campaign.id);
+  assert.equal(store.data.campaigns.jobs[campaign.id], undefined);
+  assert.equal(hub.viewsFor("warmup").some((item) => item.id === campaign.id), false);
+});
+
 test("two jobs of the same kind run at the same time", async () => {
   const sent = [];
   const hub = new CampaignHub({
@@ -2232,6 +2277,61 @@ test("shared contacts are split so each client belongs to one Gmail", async () =
   assert.deepEqual(capped.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
   assert.deepEqual(capped.accounts[1].contacts.map((item) => item.email), ["ben@example.com"]);
   assert.deepEqual(capped.leftover.map((item) => item.email), ["cay@example.com"]);
+
+  const byCountry = distributeSharedContacts(
+    [account("a", "Alpha", "Ada", 5), account("b", "Beta", "Bea", 5)],
+    [
+      contact("Ann", "ann@example.com", "Aco", "UK"),
+      contact("Ben", "ben@example.com", "Bco", "US"),
+      contact("Cay", "cay@example.com", "Cco", "UK"),
+      contact("Dee", "dee@example.com", "Dco", "DE"),
+    ],
+    null,
+    "contacts",
+    ["UK"]
+  );
+  assert.equal(byCountry.claimedShared, true);
+  assert.deepEqual(byCountry.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(byCountry.accounts[1].contacts.map((item) => item.email), ["cay@example.com"]);
+  assert.deepEqual(byCountry.leftover.map((item) => item.email), ["ben@example.com", "dee@example.com"]);
+
+  const ukAndUs = distributeSharedContacts(
+    [account("a", "Alpha", "Ada", 10)],
+    [
+      contact("Ann", "ann@example.com", "Aco", "UK"),
+      contact("Ben", "ben@example.com", "Bco", "US"),
+      contact("Dee", "dee@example.com", "Dco", "DE"),
+    ],
+    null,
+    "contacts",
+    ["UK", "US"]
+  );
+  assert.deepEqual(ukAndUs.accounts[0].contacts.map((item) => item.email), ["ann@example.com", "ben@example.com"]);
+  assert.deepEqual(ukAndUs.leftover.map((item) => item.email), ["dee@example.com"]);
+
+  const campaign = createCampaign({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    countries: ["UK"],
+    contacts: [
+      contact("Ann", "ann@example.com", "Aco", "UK"),
+      contact("Ben", "ben@example.com", "Bco", "US"),
+    ],
+    accounts: [{ ...account("a", "Alpha", "Ada", 5), mentionAttachment: false }],
+  });
+  assert.equal(campaign.claimedShared, true);
+  assert.deepEqual(campaign.accounts[0].contacts.map((item) => item.email), ["ann@example.com"]);
+  assert.deepEqual(campaign.leftoverContacts.map((item) => item.email), ["ben@example.com"]);
+  const errors = validateCampaignInput({
+    language: "en",
+    intervalSeconds: 3,
+    startDelaySeconds: 0,
+    countries: ["UK"],
+    contacts: [contact("Ben", "ben@example.com", "Bco", "US")],
+    accounts: [{ ...account("a", "Alpha", "Ada", 5), mentionAttachment: false }],
+  });
+  assert.ok(errors.some((error) => /selected countries/.test(error)));
 
   // Max is the day's budget: already-sent clients reduce how many shared clients a Gmail claims.
   const daily = distributeSharedContacts(
@@ -3494,7 +3594,7 @@ test("a gmail warm-up error continues with the next Gmail", async () => {
 
 test("warm-up screen exposes the business inbox fields", () => {
   const html = fs.readFileSync(path.join(root, "desktop", "renderer", "index.html"), "utf8");
-  for (const id of ["warmup-email", "warmup-company", "warmup-client", "warmup-interval", "warmup-start", "warmup-list", "warmup-add", "warmup-cancel", "warmup-empty", "tab-warmup", "tab-peer", "tab-followup", "tab-contacts", "pane-warmup", "pane-peer", "pane-followup", "pane-contacts", "peer-interval", "peer-periods", "use-custom-warmup-index", "warmup-index", "custom-warmup-index-editor", "custom-reply-input", "custom-reply-add", "custom-reply-import", "custom-reply-sample", "custom-reply-list", "custom-reply-editor", "use-custom-replies", "use-custom-templates-warmup", "use-custom-templates-peer", "use-custom-followups", "custom-followup-editor", "custom-followup-input", "custom-followup-add", "custom-followup-import", "custom-followup-sample", "custom-followup-list", "followup-from", "followup-to", "followup-clear-dates", "followup-body", "followup-interval", "followup-start", "tab-analyse", "pane-analyse", "analyse-from", "analyse-to", "analyse-limit", "analyse-start", "analyse-modal", "analyse-modal-close", "status-pick", "mention-attachment", "use-custom-templates", "custom-template-editor", "custom-subject-input", "custom-subject-add", "custom-subject-import", "custom-subject-list", "custom-body-input", "custom-body-add", "custom-body-import", "custom-template-sample", "custom-body-list", "warmup-mention-attachment", "peer-warmup-start", "peer-delete-emails", "peer-clear-connections", "peer-show-connections", "connections-modal", "connections-close", "connections-table", "between-accounts"]) {
+  for (const id of ["warmup-email", "warmup-company", "warmup-client", "warmup-interval", "warmup-start", "warmup-list", "warmup-add", "warmup-cancel", "warmup-empty", "tab-warmup", "tab-peer", "tab-followup", "tab-contacts", "pane-warmup", "pane-peer", "pane-followup", "pane-contacts", "peer-interval", "peer-periods", "use-custom-warmup-index", "warmup-index", "custom-warmup-index-editor", "custom-reply-input", "custom-reply-add", "custom-reply-import", "custom-reply-sample", "custom-reply-list", "custom-reply-editor", "use-custom-replies", "use-custom-templates-warmup", "use-custom-templates-peer", "use-custom-followups", "custom-followup-editor", "custom-followup-input", "custom-followup-add", "custom-followup-import", "custom-followup-sample", "custom-followup-list", "followup-from", "followup-to", "followup-clear-dates", "followup-body", "followup-interval", "followup-start", "status-pick", "mention-attachment", "use-custom-templates", "custom-template-editor", "custom-subject-input", "custom-subject-add", "custom-subject-import", "custom-subject-list", "custom-body-input", "custom-body-add", "custom-body-import", "custom-template-sample", "custom-body-list", "warmup-mention-attachment", "peer-warmup-start", "peer-delete-emails", "peer-clear-connections", "peer-show-connections", "connections-modal", "connections-close", "connections-table", "between-accounts"]) {
     assert.equal(html.includes(`id="${id}"`), true, id);
   }
   for (const id of ["schedule-anchor", "schedule-gap", "apply-schedule", "status-mode-file", "status-pick-file", "status-file-name", "settings-open", "settings-modal", "status-url", "status-load", "status-cancel"]) {
@@ -5668,6 +5768,51 @@ test("a warm-up reply finds Gmail's Reply link on an open email", () => {
   assert.equal(point.y, 516);
 });
 
+test("a warm-up reply skips a disabled Reply control", () => {
+  function node(spec) {
+    return {
+      nodeType: 1,
+      disabled: Boolean(spec.disabled),
+      innerText: spec.text || "",
+      textContent: spec.text || "",
+      getAttribute(name) {
+        if (name === "role") return spec.role || "";
+        if (name === "aria-label") return spec.aria || "";
+        if (name === "data-tooltip") return spec.tooltip || "";
+        if (name === "aria-disabled") return spec.ariaDisabled || "";
+        if (name === "disabled") return spec.disabled ? "true" : "";
+        return "";
+      },
+      getBoundingClientRect() {
+        return spec.rect;
+      },
+      scrollIntoView() {},
+    };
+  }
+  const disabled = node({
+    role: "link",
+    text: "Reply",
+    ariaDisabled: "true",
+    rect: { width: 64, height: 32, left: 40, top: 500 },
+  });
+  const ready = node({
+    role: "link",
+    text: "Reply",
+    rect: { width: 64, height: 32, left: 120, top: 500 },
+  });
+  const document = {
+    querySelectorAll() {
+      return [disabled, ready];
+    },
+  };
+  const point = vm.runInNewContext(`(${replyButtonPointInPage.toString()})()`, {
+    document,
+    window: { getComputedStyle: () => ({ visibility: "visible", display: "inline", opacity: "1" }) },
+  });
+  assert.equal(point.x, 152);
+  assert.equal(point.y, 516);
+});
+
 test("a reply send click lands on the Send button", () => {
   function element(spec) {
     const item = {
@@ -5934,6 +6079,24 @@ test("a reply searches the exact email and does not open a newer different one",
   assert.equal(notSpamPoint.y, 94);
   assert.equal(reportNotSpam.scrolled, true);
   assert.equal(reportSpam.scrolled, undefined);
+  const disabledNotSpam = spamButton("Report not spam", 80);
+  disabledNotSpam.getAttribute = function getAttribute(name) {
+    if (name === "aria-disabled") return "true";
+    return name === "aria-label" || name === "data-tooltip" ? this.label : "";
+  };
+  const readyNotSpam = spamButton("Report not spam", 180);
+  const mixedSpamDocument = {
+    querySelectorAll() {
+      return [reportSpam, disabledNotSpam, readyNotSpam];
+    },
+  };
+  const readyPoint = vm.runInNewContext(`(${reportNotSpamPointInPage.toString()})()`, {
+    document: mixedSpamDocument,
+    window: spamWindow,
+  });
+  assert.equal(readyPoint.y, 194);
+  assert.equal(readyNotSpam.scrolled, true);
+  assert.equal(disabledNotSpam.scrolled, undefined);
   spamDocument.body.innerText = "Conversation unmarked as spam.";
   assert.equal(vm.runInNewContext(`(${notSpamClearedInPage.toString()})()`, {
     document: spamDocument,

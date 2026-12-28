@@ -1409,6 +1409,7 @@ function registerIpc() {
       ...outboundTemplates(store.data.settings),
       kind: scheduleJob ? "schedule" : "campaign",
       sharedSource,
+      countries: Array.isArray(payload?.countries) ? payload.countries : [],
       now: Date.now(),
     };
     const errors = validateCampaignInput(input);
@@ -1489,6 +1490,17 @@ function registerIpc() {
       ok: true,
       kind: kind || null,
       campaign: kind ? hub.view(kind) : hub.primaryView(),
+      campaigns: hub.views(),
+    };
+  });
+
+  ipcMain.handle("campaign:remove", (_event, payload) => {
+    const kind = payload?.kind ? normalizeCampaignKind(payload.kind) : null;
+    const campaign = hub.remove(kind, payload?.id);
+    return {
+      ok: true,
+      kind: kind || campaign?.kind || null,
+      campaign,
       campaigns: hub.views(),
     };
   });

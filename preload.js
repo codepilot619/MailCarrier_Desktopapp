@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld("mailCarrier", {
   savePrefs: (prefs) => ipcRenderer.invoke("prefs:save", prefs),
   startCampaign: (payload) => ipcRenderer.invoke("campaign:start", payload),
   stopCampaign: (payload) => ipcRenderer.invoke("campaign:stop", payload || {}),
+  removeCampaign: (payload) => ipcRenderer.invoke("campaign:remove", payload || {}),
   removeFromSend: (payload) => ipcRenderer.invoke("campaign:remove-account", payload || {}),
   pauseCampaign: (payload) => ipcRenderer.invoke("campaign:pause", payload || {}),
   resumeCampaign: (payload) => ipcRenderer.invoke("campaign:resume", payload || {}),

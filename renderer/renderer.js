@@ -70,7 +70,7 @@ const state = {
   campaigns: {},
   jobLists: {},
   busy: "",
-  tab: "warmup",
+  tab: "dashboard",
   selectedOnly: false,
   peerLockKey: "",
 };
@@ -106,6 +106,30 @@ function contactMatchesCountry(contact, which) {
   return selected.has(countryFilterKey(contact?.country));
 }
 
+function countryFilterForJob(schedule) {
+  if (schedule && scheduleSharedSource() === "schedule") {
+    return [...countryFilterSelection.schedule];
+  }
+  return [...countryFilterSelection.shared];
+}
+
+function contactsMatchingCountry(list, which) {
+  const rows = Array.isArray(list) ? list : [];
+  if (!countryFilterSelection[which]?.size) return rows;
+  return rows.filter((contact) => contactMatchesCountry(contact, which));
+}
+
+function applyCountryFilter(which) {
+  if (which === "clients") renderClientTable();
+  else if (which === "schedule") {
+    renderScheduleShared();
+    syncButtons();
+  } else {
+    renderContacts();
+    syncButtons();
+  }
+}
+
 function paintCountryFilter(which, rows) {
   const root = document.getElementById(`${which}-country-filter`);
   const menu = document.getElementById(`${which}-country-filter-menu`);
@@ -127,6 +151,20 @@ function paintCountryFilter(which, rows) {
   root.hidden = false;
   summary.textContent = selected.size ? `Country (${selected.size})` : "Country";
   menu.replaceChildren();
+  const allLine = el("label", "country-filter-option country-filter-all");
+  const allBox = document.createElement("input");
+  allBox.type = "checkbox";
+  allBox.checked = selected.size === labels.length;
+  allBox.indeterminate = selected.size > 0 && selected.size < labels.length;
+  allBox.addEventListener("change", () => {
+    selected.clear();
+    if (allBox.checked) {
+      for (const [key] of labels) selected.add(key);
+    }
+    applyCountryFilter(which);
+  });
+  allLine.append(allBox, document.createTextNode("Select all"));
+  menu.append(allLine);
   labels.forEach(([key, label]) => {
     const line = el("label", "country-filter-option");
     const box = document.createElement("input");
@@ -135,14 +173,7 @@ function paintCountryFilter(which, rows) {
     box.addEventListener("change", () => {
       if (box.checked) selected.add(key);
       else selected.delete(key);
-      if (which === "clients") renderClientTable();
-      else if (which === "schedule") {
-        renderScheduleShared();
-        syncButtons();
-      } else {
-        renderContacts();
-        syncButtons();
-      }
+      applyCountryFilter(which);
     });
     line.append(box, document.createTextNode(label));
     menu.append(line);
@@ -150,15 +181,16 @@ function paintCountryFilter(which, rows) {
 }
 
 function tabKind(tab = state.tab) {
+  if (tab === "dashboard") return "dashboard";
   if (tab === "warmup") return "warmup";
   if (tab === "peer") return "peer-warmup";
   if (tab === "followup") return "followup";
-  if (tab === "analyse") return "analyse";
   if (tab === "schedule") return "schedule";
   return "campaign";
 }
 
 function tabJobKinds(tab = state.tab) {
+  if (tab === "dashboard") return [];
   if (tab === "peer") return ["peer-warmup", "peer-delete"];
   return [tabKind(tab)];
 }
@@ -236,9 +268,11 @@ const pendingEvents = [];
 let prefsTimer = null;
 let warmupTimer = null;
 let peerTimer = null;
-let analyseTimer = null;
 let warmupEditingId = "";
 let progressTimer = null;
+let dashboardOpen = "";
+let dashboardChartRange = "day";
+let dashboardChartShift = 0;
 let ready = false;
 const treeOpen = new Map();
 
@@ -353,6 +387,7 @@ function applySnapshot(snapshot) {
   fillSettings();
   renderContacts();
   renderProfiles();
+  renderDashboard();
   renderProgress();
   paintPeerConnections();
   const statusLine = campaignStatusLine(state.campaign);
@@ -462,10 +497,7 @@ function onEvent(event) {
       state.gmailStatus = event.gmailStatus;
       if (!sameStatus) paintGmailStatuses();
     }
-    if (event.analysis) {
-      state.analysis = event.analysis;
-      renderAnalysis();
-    }
+    if (event.analysis) state.analysis = event.analysis;
     if (Array.isArray(event.campaign?.connections)) {
       state.connections = event.campaign.connections;
       paintPeerConnections();
@@ -579,22 +611,18 @@ function bindStaticEvents() {
   document.getElementById("connections-modal").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) closeConnections();
   });
-  document.getElementById("analyse-modal-close").addEventListener("click", closeAnalyseModal);
-  document.getElementById("analyse-modal").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeAnalyseModal();
-  });
   document.getElementById("send-log-modal-close").addEventListener("click", closeSendLogModal);
   document.getElementById("send-log-modal").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) closeSendLogModal();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (!document.getElementById("send-log-modal").hidden) {
-      closeSendLogModal();
+    if (!document.getElementById("dashboard-list-modal")?.hidden) {
+      closeDashboardList();
       return;
     }
-    if (!document.getElementById("analyse-modal").hidden) {
-      closeAnalyseModal();
+    if (!document.getElementById("send-log-modal").hidden) {
+      closeSendLogModal();
       return;
     }
     if (!document.getElementById("connections-modal").hidden) closeConnections();
@@ -642,10 +670,29 @@ function bindStaticEvents() {
   document.getElementById("collapse-all").addEventListener("click", () => setAllTreeExpanded(false));
   document.getElementById("show-selected").addEventListener("click", toggleSelectedOnly);
   document.getElementById("apply-limit").addEventListener("click", applyLimit);
+  document.getElementById("dashboard-list-close").addEventListener("click", () => closeDashboardList());
+  document.getElementById("dashboard-list-modal").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeDashboardList();
+  });
+  document.getElementById("tab-dashboard").addEventListener("click", () => showTab("dashboard"));
+  document.getElementById("dashboard-chart-range").addEventListener("click", (event) => {
+    const next = event.target.closest("button")?.dataset.range;
+    if (!next || next === dashboardChartRange) return;
+    dashboardChartRange = next;
+    dashboardChartShift = 0;
+    renderDashboard();
+  });
+  document.getElementById("dashboard-chart-earlier").addEventListener("click", () => {
+    dashboardChartShift = Math.min(chartMaxShift(dashboardChartRange), dashboardChartShift + 1);
+    renderDashboard();
+  });
+  document.getElementById("dashboard-chart-later").addEventListener("click", () => {
+    dashboardChartShift = Math.max(0, dashboardChartShift - 1);
+    renderDashboard();
+  });
   document.getElementById("tab-warmup").addEventListener("click", () => showTab("warmup"));
   document.getElementById("tab-peer").addEventListener("click", () => showTab("peer"));
   document.getElementById("tab-followup").addEventListener("click", () => showTab("followup"));
-  document.getElementById("tab-analyse").addEventListener("click", () => showTab("analyse"));
   document.getElementById("tab-contacts").addEventListener("click", () => showTab("contacts"));
   document.getElementById("tab-schedule").addEventListener("click", () => showTab("schedule"));
   document.getElementById("jobs").addEventListener("click", (event) => {
@@ -680,7 +727,6 @@ function bindStaticEvents() {
   document.getElementById("clients-close").addEventListener("click", () => {
     document.getElementById("clients-modal").hidden = true;
   });
-  document.getElementById("analyse-start").addEventListener("click", startAnalysis);
   document.getElementById("peer-clear-connections").addEventListener("click", clearPeerConnections);
   document.getElementById("warmup-add").addEventListener("click", saveWarmupDraft);
   document.getElementById("warmup-cancel").addEventListener("click", cancelWarmupEdit);
@@ -809,11 +855,6 @@ function bindStaticEvents() {
     field.addEventListener("input", refreshStartButton);
     field.addEventListener("change", saveFollowupFromForm);
   });
-  ["analyse-from", "analyse-to", "analyse-limit"].forEach((id) => {
-    const field = document.getElementById(id);
-    field.addEventListener("input", refreshStartButton);
-    field.addEventListener("change", saveAnalysisFromForm);
-  });
 }
 
 function readSettingsForm() {
@@ -871,12 +912,7 @@ function fillSettings() {
   setIfIdle("warmup-plan-cap", String(plan.cap ?? 20));
   paintWarmupPlan();
   paintClientSummary();
-  const analysis = state.analysis || {};
-  setIfIdle("analyse-from", analysis.from || "");
-  setIfIdle("analyse-to", analysis.to || "");
-  setIfIdle("analyse-limit", String(analysis.limit || 40));
   renderWarmupList();
-  renderAnalysis();
   paintScheduleSource();
 }
 
@@ -2597,6 +2633,7 @@ async function startCampaign(schedule) {
       ...readSettingsForm(),
       kind: scheduling ? "schedule" : "campaign",
       accounts,
+      countries: countryFilterForJob(scheduling),
     });
     if (result.settings) {
       state.settings = result.settings;
@@ -2793,113 +2830,6 @@ async function saveFollowupFromForm() {
   }
 }
 
-async function saveAnalysisFromForm() {
-  if (!api) return;
-  clearTimeout(analyseTimer);
-  analyseTimer = setTimeout(async () => {
-    try {
-      const result = await api.saveAnalysis({
-        from: document.getElementById("analyse-from").value,
-        to: document.getElementById("analyse-to").value,
-        limit: document.getElementById("analyse-limit").value,
-      });
-      if (!result.ok) {
-        showStatus(result.error, "error");
-        return;
-      }
-      if (result.analysis) {
-        state.analysis = result.analysis;
-        renderAnalysis();
-      }
-    } catch (error) {
-      showStatus(error.message || String(error), "error");
-    }
-  }, 200);
-}
-
-async function startAnalysis() {
-  clearTimeout(analyseTimer);
-  state.busy = "analyse";
-  syncButtons();
-  try {
-    const result = await api.startAnalysis({
-      from: document.getElementById("analyse-from").value,
-      to: document.getElementById("analyse-to").value,
-      limit: document.getElementById("analyse-limit").value,
-      accounts: collectAccounts(),
-    });
-    if (result.analysis) state.analysis = result.analysis;
-    renderAnalysis();
-    if (!result.ok) {
-      showStatus(result.error, "error");
-      return;
-    }
-    rememberCampaigns(result.campaigns, result.campaign, "analyse");
-    renderProgress();
-    applyCampaignToCards(campaignForTab() || state.campaign);
-    showStatus("Analysing sent mail.", "success");
-  } finally {
-    state.busy = "";
-    syncButtons();
-  }
-}
-
-let analyseModalEmail = "";
-
-function analysisContactsFor(email) {
-  const key = String(email || "").trim().toLowerCase();
-  return (Array.isArray(state.analysis?.contacts) ? state.analysis.contacts : [])
-    .filter((item) => String(item.gmail || "").trim().toLowerCase() === key);
-}
-
-function openAnalyseResult(row) {
-  const email = String(row?.dataset.email || "").trim();
-  analyseModalEmail = email.toLowerCase();
-  document.getElementById("analyse-modal-title").textContent = email || "Gmail";
-  document.getElementById("analyse-modal").hidden = false;
-  renderAnalyseModal();
-}
-
-function closeAnalyseModal() {
-  analyseModalEmail = "";
-  document.getElementById("analyse-modal").hidden = true;
-}
-
-function renderAnalyseModal() {
-  const body = document.getElementById("analyse-modal-body");
-  const modal = document.getElementById("analyse-modal");
-  if (!body || !modal || modal.hidden) return;
-  const contacts = analysisContactsFor(analyseModalEmail);
-  const counts = {};
-  contacts.forEach((item) => {
-    const label = item.label || "Delivery report";
-    counts[label] = (counts[label] || 0) + 1;
-  });
-  body.replaceChildren();
-  const countRows = Object.entries(counts);
-  if (!countRows.length) {
-    body.append(el("p", "help", "No delivery reports for this Gmail yet."));
-    return;
-  }
-  const list = el("div", "analyse-counts");
-  countRows.forEach(([label, count]) => {
-    const line = el("div", "analyse-count");
-    line.append(el("span", "", label), el("span", "", String(count)));
-    list.append(line);
-  });
-  body.append(list);
-  const saved = el("ul", "analyse-contacts");
-  contacts.forEach((item) => {
-    const name = item.firstName ? `${item.firstName} · ` : "";
-    saved.append(el("li", "", `${name}${item.email} · ${item.label || "Delivery report"}`));
-  });
-  body.append(saved);
-}
-
-function renderAnalysis() {
-  renderAnalyseModal();
-}
-
 function followupStepsFromForm() {
   return [
     {
@@ -2959,12 +2889,14 @@ function paintClientSummary() {
   const rows = Object.values(state.clients || {});
   if (!rows.length) {
     node.textContent = "No client record yet. It fills in as client emails are sent.";
+    renderDashboard();
     return;
   }
   const bounced = rows.filter((row) => row.bouncedAt).length;
   const replied = rows.filter((row) => row.repliedAt).length;
   node.textContent = `${rows.length} client record${rows.length === 1 ? "" : "s"}. ${bounced} bounced. ${replied} replied.`;
   if (!document.getElementById("clients-modal").hidden) renderClientTable();
+  renderDashboard();
 }
 
 function renderClientTable() {
@@ -2982,17 +2914,19 @@ function renderClientTable() {
     return;
   }
   const grid = document.createElement("table");
+  grid.className = "record-table";
   const head = document.createElement("tr");
   ["Client", "Gmail", "Country", "Status"].forEach((label) => head.append(el("th", "", label)));
   grid.append(head);
   shown.slice(0, 200).forEach((record) => {
     const line = document.createElement("tr");
-    line.append(
-      el("td", "", record.email),
-      el("td", "", record.gmail || ""),
-      el("td", "", record.country || ""),
-      el("td", "", clientStatus(record))
-    );
+    [record.email, record.gmail || "", record.country || "", clientStatus(record)].forEach((value) => {
+      const cell = document.createElement("td");
+      const text = contactFieldText(value);
+      cell.textContent = text;
+      if (text) cell.title = text;
+      line.append(cell);
+    });
     grid.append(line);
   });
   table.append(grid);
@@ -3214,8 +3148,14 @@ function closeConnections() {
   document.getElementById("connections-modal").hidden = true;
 }
 
+function jobById(id) {
+  const jobId = String(id || "");
+  if (!jobId) return null;
+  return allKnownJobs().find((item) => String(item?.id) === jobId) || null;
+}
+
 async function pauseCampaign(id) {
-  const target = typeof id === "string" ? jobsForTab().find((item) => item.id === id) : controlJob("pause");
+  const target = typeof id === "string" ? (jobById(id) || jobsForTab().find((item) => item.id === id)) : controlJob("pause");
   const kind = target?.kind || tabKind();
   const jobId = target?.id;
   showStatus("Pausing after the current step. Progress will be saved.", "success");
@@ -3223,11 +3163,12 @@ async function pauseCampaign(id) {
   if (!result.ok) showStatus(result.error, "error");
   rememberCampaigns(result.campaigns, result.campaign, result.kind || kind);
   renderProgress();
+  renderDashboard();
   syncButtons();
 }
 
 async function stopCampaign(id) {
-  const target = typeof id === "string" ? jobsForTab().find((item) => item.id === id) : controlJob("stop");
+  const target = typeof id === "string" ? (jobById(id) || jobsForTab().find((item) => item.id === id)) : controlJob("stop");
   const kind = target?.kind || tabKind();
   const jobId = target?.id;
   showStatus("Stopping.", "success");
@@ -3235,8 +3176,37 @@ async function stopCampaign(id) {
   if (!result.ok) showStatus(result.error, "error");
   rememberCampaigns(result.campaigns, result.campaign, result.kind || kind);
   renderProgress();
+  renderDashboard();
   applyCampaignToCards(campaignForTab() || state.campaign);
   syncButtons();
+}
+
+async function removeCampaign(id) {
+  const target = typeof id === "string" ? jobById(id) : null;
+  if (!target?.id || !api?.removeCampaign) return;
+  const label = dashboardKindLabel(target.kind) || "this job";
+  if (!confirm(`Remove ${label}?\n\nIf it is still running, it will be stopped.`)) return;
+  const result = await api.removeCampaign({ kind: target.kind, id: target.id });
+  if (!result.ok) {
+    showStatus(result.error, "error");
+    return;
+  }
+  rememberCampaigns(result.campaigns, result.campaign, result.kind || target.kind);
+  const kind = target.kind || "campaign";
+  const list = Array.isArray(state.jobLists[kind]) ? state.jobLists[kind].filter((item) => String(item?.id) !== String(target.id)) : [];
+  state.jobLists[kind] = list;
+  if (state.campaigns[kind] && String(state.campaigns[kind].id) === String(target.id)) {
+    state.campaigns[kind] = pickPrimary(list);
+  }
+  if (state.campaign && String(state.campaign.id) === String(target.id)) {
+    state.campaign = pickPrimary(list) || pickPrimary(allKnownJobs());
+  }
+  renderProgress();
+  renderDashboard();
+  renderJobs();
+  applyCampaignToCards(campaignForTab() || state.campaign);
+  syncButtons();
+  showStatus(`${label} removed.`, "success");
 }
 
 async function resumeCampaign(id) {
@@ -3248,9 +3218,9 @@ async function resumeCampaign(id) {
   }
   try {
     const target = typeof id === "string"
-      ? jobsForTab().find((item) => item.id === id)
+      ? (jobById(id) || jobsForTab().find((item) => item.id === id))
       : (autoResumeId
-        ? jobsForTab().find((item) => item.id === autoResumeId)
+        ? (jobById(autoResumeId) || jobsForTab().find((item) => item.id === autoResumeId))
         : controlJob("resume"));
     const kind = autoResumeKind || target?.kind || tabKind();
     const jobId = typeof id === "string" ? id : (autoResumeId || target?.id);
@@ -3261,6 +3231,7 @@ async function resumeCampaign(id) {
     }
     rememberCampaigns(result.campaigns, result.campaign, result.kind || kind);
     renderProgress();
+    renderDashboard();
     applyCampaignToCards(campaignForTab() || state.campaign);
     syncButtons();
     showStatus("Resuming.", "success");
@@ -3294,6 +3265,42 @@ function renderSharedFiles() {
 
 function sharedContactQuery() {
   return String(document.getElementById("shared-contact-search")?.value || "").trim().toLowerCase();
+}
+
+function contactFieldText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function truncatedText(className, value) {
+  const node = el("span", className);
+  const text = contactFieldText(value);
+  node.textContent = text;
+  if (text) node.title = text;
+  return node;
+}
+
+function contactListItem(contact, onDelete) {
+  const row = el("article", "contact-card");
+  const copy = el("div", "contact-card-copy");
+  const nameNode = el("strong", "contact-card-name");
+  const nameText = contactFieldText(contact.name) || contactFieldText(contact.email);
+  nameNode.textContent = nameText;
+  if (nameText) nameNode.title = nameText;
+  copy.append(nameNode, truncatedText("contact-card-email", contact.email));
+  const meta = [contactFieldText(contact.company), contactFieldText(contact.country)].filter(Boolean).join(" · ");
+  if (meta) copy.append(truncatedText("contact-card-meta", meta));
+  const remove = button("linkish delete-contact", "Delete");
+  remove.addEventListener("click", () => onDelete(contact.email));
+  row.append(copy, remove);
+  return row;
+}
+
+function paintContactPreview(preview, rows, shown, noun, onDelete) {
+  const filtered = shown.length !== rows.length ? ` · ${shown.length} shown` : "";
+  preview.append(el("p", "help contact-list-count", `${rows.length} ${noun}${filtered}`));
+  const list = el("div", "contact-list");
+  shown.forEach((contact) => list.append(contactListItem(contact, onDelete)));
+  preview.append(list);
 }
 
 function renderScheduleShared() {
@@ -3335,26 +3342,8 @@ function renderScheduleShared() {
     preview.append(el("p", "help", "No schedule contacts match that search."));
     return;
   }
-  const table = document.createElement("table");
-  table.className = "shared-contacts";
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  ["Name", "Email", "Company", "Country", ""].forEach((label) => headRow.append(el("th", "", label)));
-  thead.append(headRow);
-  const tbody = document.createElement("tbody");
-  shown.forEach((contact) => {
-    const row = document.createElement("tr");
-    const removeCell = document.createElement("td");
-    const remove = button("linkish delete-contact", "Delete");
-    remove.addEventListener("click", () => deleteSharedContact(contact.email, "schedule"));
-    removeCell.append(remove);
-    row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), el("td", "", contact.country), removeCell);
-    tbody.append(row);
-  });
-  table.append(thead, tbody);
   const noun = rows.length === 1 ? "schedule contact" : "schedule contacts";
-  const filtered = shown.length !== rows.length ? ` · ${shown.length} shown` : "";
-  preview.append(el("p", "help", `${rows.length} ${noun}${filtered}`), table);
+  paintContactPreview(preview, rows, shown, noun, (email) => deleteSharedContact(email, "schedule"));
 }
 
 function renderContacts() {
@@ -3378,26 +3367,8 @@ function renderContacts() {
   } else if (!shown.length) {
     preview.append(el("p", "help", "No shared contacts match that search."));
   } else {
-    const table = document.createElement("table");
-    table.className = "shared-contacts";
-    const thead = document.createElement("thead");
-    const headRow = document.createElement("tr");
-    ["Name", "Email", "Company", "Country", ""].forEach((label) => headRow.append(el("th", "", label)));
-    thead.append(headRow);
-    const tbody = document.createElement("tbody");
-    shown.forEach((contact) => {
-      const row = document.createElement("tr");
-      const removeCell = document.createElement("td");
-      const remove = button("linkish delete-contact", "Delete");
-      remove.addEventListener("click", () => deleteSharedContact(contact.email));
-      removeCell.append(remove);
-      row.append(el("td", "", contact.name), el("td", "", contact.email), el("td", "", contact.company), el("td", "", contact.country), removeCell);
-      tbody.append(row);
-    });
-    table.append(thead, tbody);
     const noun = state.contacts.length === 1 ? "shared contact" : "shared contacts";
-    const filtered = shown.length !== state.contacts.length ? ` · ${shown.length} shown` : "";
-    preview.append(el("p", "help", `${state.contacts.length} ${noun}${filtered}`), table);
+    paintContactPreview(preview, state.contacts, shown, noun, (email) => deleteSharedContact(email));
   }
   const lists = contactLists();
   if (!lists.length) return;
@@ -3764,7 +3735,7 @@ function renderHiddenGmail(entries) {
 function renderGmailRow(profile, account) {
   const pref = prefFor(profile, account);
   const blocked = profileBlocked(profile.envId);
-  const row = el("div", `gmail-row${pref.selected && !blocked ? " is-selected" : ""}${blocked ? " is-peer-busy" : ""}${currentTab() === "analyse" ? " is-analyse" : ""}${showsSendRecord() ? " is-record" : ""}`);
+  const row = el("div", `gmail-row${pref.selected && !blocked ? " is-selected" : ""}${blocked ? " is-peer-busy" : ""}${showsSendRecord() ? " is-record" : ""}`);
   row.dataset.accountKey = pref.key;
   row.dataset.envId = profile.envId;
   row.dataset.envName = profile.envName;
@@ -3785,16 +3756,9 @@ function renderGmailRow(profile, account) {
   const copy = el("span", "account-identity");
   copy.append(el("span", "account-email", account.email || "Gmail not read yet"));
   if (account.name) copy.append(el("span", "account-name", account.name));
-  const analyseTab = currentTab() === "analyse";
   const recordTab = showsSendRecord();
   const badge = el("span", "badge", String(account.index));
-  if (analyseTab) {
-    const open = button("analyse-open", "");
-    open.append(copy);
-    open.title = "Show delivery reports for this Gmail";
-    main.append(checkbox, badge);
-    line.append(main, open);
-  } else if (recordTab) {
+  if (recordTab) {
     const open = button("analyse-open send-log-open", "");
     open.append(copy);
     open.title = "Show the send record for this Gmail";
@@ -3807,9 +3771,6 @@ function renderGmailRow(profile, account) {
   const status = el("div", "account-status");
   const today = el("span", "today-sent", todaySentLabel(pref.key));
   const sent = el("span", "campaign-sent", "");
-  today.hidden = analyseTab;
-  sent.hidden = analyseTab;
-  status.hidden = analyseTab;
   status.append(today, sent);
   const hideAccount = button("linkish hide-gmail", "Hide");
   hideAccount.title = "Hide this Gmail from the list. It stays signed in.";
@@ -3917,16 +3878,13 @@ function renderGmailRow(profile, account) {
   const followupTab = currentTab() === "followup";
   const extrasHidden = hidesAccountExtras();
   followupLine.hidden = !followupTab;
-  senderLabel.hidden = analyseTab;
-  countryLabel.hidden = analyseTab;
   const priceHidden = currentTab() !== "contacts" && currentTab() !== "schedule";
   priceLabel.hidden = priceHidden;
   priceUnitLabel.hidden = priceHidden;
-  limitLabel.hidden = analyseTab || currentTab() === "peer";
+  limitLabel.hidden = currentTab() === "peer";
   cvLine.hidden = extrasHidden;
   contactLine.hidden = extrasHidden;
   scheduleLine.hidden = extrasHidden;
-  tools.hidden = analyseTab;
   tools.append(senderLabel, countryLabel, priceLabel, priceUnitLabel, limitLabel, cvLine, contactLine, scheduleLine, followupLine);
   row.append(line, tools);
   return row;
@@ -4006,25 +3964,25 @@ function peerLockSignature() {
 }
 
 function currentTab() {
-  if (state.tab === "peer" || state.tab === "contacts" || state.tab === "followup" || state.tab === "analyse" || state.tab === "schedule") return state.tab;
+  if (state.tab === "dashboard") return "contacts";
+  if (state.tab === "peer" || state.tab === "contacts" || state.tab === "followup" || state.tab === "schedule") return state.tab;
   return "warmup";
 }
 
 function hidesAccountExtras() {
   const tab = currentTab();
-  return tab === "warmup" || tab === "peer" || tab === "followup" || tab === "analyse";
+  return tab === "warmup" || tab === "peer" || tab === "followup";
 }
 
 function tabName(tab = currentTab()) {
   if (tab === "peer") return "Gmail";
   if (tab === "followup") return "Follow-up";
-  if (tab === "analyse") return "Analyse";
   if (tab === "contacts") return "Contacts";
   if (tab === "schedule") return "Schedule";
   return "Business";
 }
 
-const LIMIT_TABS = ["warmup", "contacts", "followup", "analyse", "schedule"];
+const LIMIT_TABS = ["warmup", "contacts", "followup", "schedule"];
 
 function positiveLimit(value) {
   const number = Number.parseInt(value, 10);
@@ -4387,12 +4345,6 @@ function syncProfileCheckbox(node) {
 function onProfileClick(event) {
   const control = event.target.closest("button");
   if (!control) return;
-  if (control.classList.contains("analyse-open") && !control.classList.contains("send-log-open")) {
-    event.preventDefault();
-    event.stopPropagation();
-    openAnalyseResult(control.closest(".gmail-row"));
-    return;
-  }
   if (control.classList.contains("send-log-open")) {
     event.preventDefault();
     event.stopPropagation();
@@ -4824,6 +4776,572 @@ function todaySentCount(key) {
   return live + scheduled;
 }
 
+function dashboardKindLabel(kind) {
+  if (kind === "followup") return "Follow-up";
+  if (kind === "analyse") return "Analyse";
+  if (kind === "peer-delete") return "Delete emails";
+  if (kind === "peer-warmup") return "Gmail warm-up";
+  if (kind === "warmup") return "Business warm-up";
+  if (kind === "schedule") return "Schedule";
+  return "Contacts";
+}
+
+function allKnownJobs() {
+  return ["campaign", "schedule", "warmup", "peer-warmup", "peer-delete", "followup", "analyse"]
+    .flatMap((kind) => jobsOfKind(kind));
+}
+
+function todayContactSendTotal() {
+  const day = localDayKey();
+  const log = state.sendLog?.contacts || {};
+  let total = 0;
+  for (const days of Object.values(log)) {
+    total += Math.max(0, Number(days?.[day]) || 0);
+  }
+  if (total) return total;
+  return collectAccounts().reduce((sum, account) => sum + todaySentCount(account.key), 0);
+}
+
+function dashboardClientCounts() {
+  const rows = Object.values(state.clients || {});
+  return {
+    records: rows.length,
+    bounced: rows.filter((row) => row.bouncedAt).length,
+    replied: rows.filter((row) => row.repliedAt).length,
+  };
+}
+
+function dashboardStripText() {
+  const sent = todayContactSendTotal();
+  const leftover = Array.isArray(state.contacts) ? state.contacts.length : 0;
+  const live = allKnownJobs().filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
+  const sentLabel = sent === 1 ? "1 client send today" : `${sent} client sends today`;
+  const leftLabel = leftover === 1 ? "1 left on the shared list" : `${leftover} left on the shared list`;
+  if (live.length === 1) return `${sentLabel} · ${leftLabel} · ${dashboardKindLabel(live[0].kind)} ${jobStateLabel(jobVisualState(live[0])).toLowerCase()}`;
+  if (live.length > 1) return `${sentLabel} · ${leftLabel} · ${live.length} jobs running`;
+  return `${sentLabel} · ${leftLabel}`;
+}
+
+function parseDashDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function startOfWeek(date) {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const offset = (next.getDay() + 6) % 7;
+  next.setDate(next.getDate() - offset);
+  return next;
+}
+
+function shiftDate(date, days) {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function gmailLabelForLogKey(key) {
+  const want = sendLogKey(key);
+  for (const account of collectAccounts()) {
+    if (sendLogKey(account.email) === want || sendLogKey(account.key) === want) {
+      return account.email || account.envName || want;
+    }
+  }
+  return want;
+}
+
+function followupDayTotals() {
+  const days = {};
+  for (const rows of Object.values(state.sendLog?.followup || {})) {
+    for (const [id, count] of Object.entries(rows || {})) {
+      const parts = String(id).split("|");
+      const sent = parts.length >= 3 ? parts[2] : parts[1];
+      const amount = Math.max(0, Number(count) || 0);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(sent) && amount) days[sent] = (days[sent] || 0) + amount;
+    }
+  }
+  return days;
+}
+
+function warmupDayTotals() {
+  const days = {};
+  for (const row of Object.values(state.sendLog?.warmup || {})) {
+    for (const [day, value] of Object.entries(row?.days || {})) {
+      const sent = value && typeof value === "object" ? Math.max(0, Number(value.sent) || 0) : Math.max(0, Number(value) || 0);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && sent) days[day] = (days[day] || 0) + sent;
+    }
+  }
+  return days;
+}
+
+function contactDayTotals() {
+  const days = {};
+  for (const book of Object.values(state.sendLog?.contacts || {})) {
+    for (const [day, count] of Object.entries(book || {})) {
+      const amount = Math.max(0, Number(count) || 0);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && amount) days[day] = (days[day] || 0) + amount;
+    }
+  }
+  return days;
+}
+
+function todayFollowupSendTotal() {
+  return Math.max(0, Number(followupDayTotals()[localDayKey()]) || 0);
+}
+
+function todayWarmupSendTotal() {
+  return Math.max(0, Number(warmupDayTotals()[localDayKey()]) || 0);
+}
+
+function dashboardTable(headers, rows, emptyText) {
+  const wrap = el("div", "");
+  if (!rows.length) {
+    wrap.append(el("p", "help", emptyText));
+    return wrap;
+  }
+  const grid = document.createElement("table");
+  grid.className = "record-table";
+  const head = document.createElement("tr");
+  headers.forEach((label) => head.append(el("th", "", label)));
+  grid.append(head);
+  rows.forEach((cells) => {
+    const line = document.createElement("tr");
+    cells.forEach((value) => {
+      const cell = document.createElement("td");
+      const text = String(value || "");
+      cell.textContent = text;
+      if (text) cell.title = text;
+      line.append(cell);
+    });
+    grid.append(line);
+  });
+  wrap.append(grid);
+  return wrap;
+}
+
+function dashboardClientSendRows() {
+  const day = localDayKey();
+  const book = state.sendLog?.contacts || {};
+  const rows = [];
+  for (const [key, days] of Object.entries(book)) {
+    const count = Math.max(0, Number(days?.[day]) || 0);
+    if (count) rows.push([gmailLabelForLogKey(key), String(count)]);
+  }
+  rows.sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]));
+  return rows;
+}
+
+function dashboardFollowupRows() {
+  const day = localDayKey();
+  const book = state.sendLog?.followup || {};
+  const rows = [];
+  for (const [key, records] of Object.entries(book)) {
+    for (const [id, count] of Object.entries(records || {})) {
+      const amount = Math.max(0, Number(count) || 0);
+      const parts = String(id).split("|");
+      const from = parts.length >= 3 ? parts[0] : parts[0];
+      const to = parts.length >= 3 ? parts[1] : parts[0];
+      const sent = parts.length >= 3 ? parts[2] : parts[1];
+      if (sent !== day || !amount) continue;
+      const period = from && to && from !== to
+        ? `${formatLogDay(from)} – ${formatLogDay(to)}`
+        : formatLogDay(from || sent);
+      rows.push([gmailLabelForLogKey(key), String(amount), period, formatLogDay(sent)]);
+    }
+  }
+  rows.sort((a, b) => a[0].localeCompare(b[0]));
+  return rows;
+}
+
+function dashboardWarmupRows() {
+  const day = localDayKey();
+  const book = state.sendLog?.warmup || {};
+  const rows = [];
+  for (const [key, row] of Object.entries(book)) {
+    const today = row?.days?.[day];
+    const sent = today && typeof today === "object" ? Math.max(0, Number(today.sent) || 0) : 0;
+    const replies = today && typeof today === "object" ? Math.max(0, Number(today.replies) || 0) : 0;
+    if (sent || replies) rows.push([gmailLabelForLogKey(key), String(sent), String(replies)]);
+  }
+  rows.sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]));
+  return rows;
+}
+
+function dashboardRecordRows() {
+  return Object.values(state.clients || {})
+    .sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0))
+    .map((record) => [
+      record.email || "",
+      record.gmail || "",
+      record.country || "",
+      clientStatus(record),
+      record.sentAt ? new Date(record.sentAt).toLocaleString() : "",
+    ]);
+}
+
+function dashboardListCopy(id) {
+  if (id === "contacts") return { title: "Client sends today", note: "Emails sent today, grouped by Gmail." };
+  if (id === "followup") return { title: "Follow-up sends today", note: "Follow-up emails sent today, with the follow-up date used for each Gmail." };
+  if (id === "warmup") return { title: "Warm-up today", note: "Warm-up emails and replies recorded today, grouped by Gmail." };
+  return { title: "Client records", note: "Every person this app emailed." };
+}
+
+function paintDashboardList() {
+  const modal = document.getElementById("dashboard-list-modal");
+  const title = document.getElementById("dashboard-list-title");
+  const note = document.getElementById("dashboard-list-note");
+  const body = document.getElementById("dashboard-list-body");
+  if (!modal || !title || !note || !body) return;
+  if (!dashboardOpen) {
+    modal.hidden = true;
+    body.replaceChildren();
+    return;
+  }
+  const copy = dashboardListCopy(dashboardOpen);
+  title.textContent = copy.title;
+  note.textContent = copy.note;
+  body.replaceChildren();
+  if (dashboardOpen === "contacts") {
+    body.append(dashboardTable(["Gmail", "Emails"], dashboardClientSendRows(), "No client sends today."));
+  } else if (dashboardOpen === "followup") {
+    body.append(dashboardTable(
+      ["Gmail", "Emails", "Follow-up date", "Sent"],
+      dashboardFollowupRows(),
+      "No follow-up sends today.",
+    ));
+  } else if (dashboardOpen === "warmup") {
+    body.append(dashboardTable(["Gmail", "Sent", "Replies"], dashboardWarmupRows(), "No warm-up sends today."));
+  } else {
+    body.append(dashboardTable(
+      ["Client", "Gmail", "Country", "Status", "Sent"],
+      dashboardRecordRows(),
+      "No client record yet.",
+    ));
+  }
+  modal.hidden = false;
+}
+
+function openDashboardList(id) {
+  dashboardOpen = id;
+  paintDashboardList();
+  document.querySelectorAll(".dashboard-stat").forEach((node) => {
+    node.classList.toggle("is-open", node.dataset.open === id);
+  });
+}
+
+function closeDashboardList() {
+  dashboardOpen = "";
+  const modal = document.getElementById("dashboard-list-modal");
+  if (modal) modal.hidden = true;
+  document.querySelectorAll(".dashboard-stat").forEach((node) => node.classList.remove("is-open"));
+}
+
+const CHART_WINDOW = { day: 14, week: 8, month: 6 };
+const CHART_MAX_SHIFT = { day: 24, week: 6, month: 3 };
+
+function chartWindowSize(range) {
+  return CHART_WINDOW[range] || CHART_WINDOW.day;
+}
+
+function chartMaxShift(range) {
+  return CHART_MAX_SHIFT[range] || CHART_MAX_SHIFT.day;
+}
+
+function dashboardChartBuckets(range) {
+  const today = parseDashDay(localDayKey()) || new Date();
+  const shift = Math.max(0, Math.min(dashboardChartShift, chartMaxShift(range)));
+  const size = chartWindowSize(range);
+  const buckets = [];
+  if (range === "month") {
+    const end = new Date(today.getFullYear(), today.getMonth() - shift * size, 1);
+    for (let index = size - 1; index >= 0; index -= 1) {
+      const date = new Date(end.getFullYear(), end.getMonth() - index, 1);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+      buckets.push({
+        key,
+        label: date.toLocaleDateString(undefined, { month: "short" }),
+        title: date.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+      });
+    }
+    return buckets;
+  }
+  if (range === "week") {
+    const start = shiftDate(startOfWeek(today), -(shift * size + (size - 1)) * 7);
+    for (let index = 0; index < size; index += 1) {
+      const date = shiftDate(start, index * 7);
+      const finish = shiftDate(date, 6);
+      const short = { month: "short", day: "numeric" };
+      const full = { month: "short", day: "numeric", year: "numeric" };
+      const from = date.toLocaleDateString(undefined, short);
+      const to = finish.toLocaleDateString(undefined, short);
+      buckets.push({
+        key: localDayKey(date),
+        label: `${from} – ${to}`,
+        lines: [from, `– ${to}`],
+        title: `${date.toLocaleDateString(undefined, full)} – ${finish.toLocaleDateString(undefined, full)}`,
+      });
+    }
+    return buckets;
+  }
+  const end = shiftDate(today, -shift * size);
+  for (let index = size - 1; index >= 0; index -= 1) {
+    const date = shiftDate(end, -index);
+    const monthStart = index === size - 1 || date.getDate() === 1;
+    buckets.push({
+      key: localDayKey(date),
+      label: date.toLocaleDateString(undefined, monthStart
+        ? { month: "short", day: "numeric" }
+        : { day: "numeric" }),
+      title: date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" }),
+    });
+  }
+  return buckets;
+}
+
+function dashboardChartPeriodText(buckets, range) {
+  if (!buckets.length) return "";
+  const first = buckets[0];
+  const last = buckets[buckets.length - 1];
+  if (range === "month") return `${first.title} – ${last.title}`;
+  const start = parseDashDay(first.key);
+  const end = range === "week"
+    ? shiftDate(parseDashDay(last.key) || new Date(), 6)
+    : parseDashDay(last.key);
+  if (!start || !end) return `${first.label} – ${last.label}`;
+  const options = { month: "short", day: "numeric", year: "numeric" };
+  return `${start.toLocaleDateString(undefined, options)} – ${end.toLocaleDateString(undefined, options)}`;
+}
+
+function chartBucketKey(day, range) {
+  if (range === "month") return String(day || "").slice(0, 7);
+  if (range === "week") {
+    const date = parseDashDay(day);
+    return date ? localDayKey(startOfWeek(date)) : "";
+  }
+  return day;
+}
+
+function sumDaysIntoBuckets(days, range, buckets) {
+  const totals = Object.fromEntries(buckets.map((bucket) => [bucket.key, 0]));
+  for (const [day, count] of Object.entries(days || {})) {
+    const key = chartBucketKey(day, range);
+    if (Object.prototype.hasOwnProperty.call(totals, key)) totals[key] += Math.max(0, Number(count) || 0);
+  }
+  return totals;
+}
+
+function svgNode(name, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+function niceChartPeak(value) {
+  const amount = Math.max(0, Number(value) || 0);
+  if (amount <= 4) return 4;
+  const mag = 10 ** Math.floor(Math.log10(amount));
+  const scaled = amount / mag;
+  const nice = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
+  return nice * mag;
+}
+
+function paintDashboardLegend(clientTotal, followTotal, warmTotal) {
+  const box = document.getElementById("dashboard-chart-legend");
+  if (!box) return;
+  box.replaceChildren();
+  [
+    ["is-client", "Client sends", clientTotal],
+    ["is-followup", "Follow-up", followTotal],
+    ["is-warmup", "Warm-up", warmTotal],
+  ].forEach(([kind, label, total]) => {
+    const item = el("span", "dashboard-legend-item");
+    item.append(el("span", `chart-swatch ${kind}`), document.createTextNode(`${label} `), el("strong", "", String(total)));
+    box.append(item);
+  });
+}
+
+function paintDashboardChart() {
+  const plot = document.getElementById("dashboard-chart");
+  const rangeBox = document.getElementById("dashboard-chart-range");
+  if (!plot) return;
+  if (rangeBox) {
+    rangeBox.querySelectorAll("button").forEach((node) => {
+      node.setAttribute("aria-pressed", node.dataset.range === dashboardChartRange ? "true" : "false");
+    });
+  }
+  dashboardChartShift = Math.max(0, Math.min(dashboardChartShift, chartMaxShift(dashboardChartRange)));
+  const buckets = dashboardChartBuckets(dashboardChartRange);
+  const client = sumDaysIntoBuckets(contactDayTotals(), dashboardChartRange, buckets);
+  const followup = sumDaysIntoBuckets(followupDayTotals(), dashboardChartRange, buckets);
+  const warmup = sumDaysIntoBuckets(warmupDayTotals(), dashboardChartRange, buckets);
+  const clientTotal = buckets.reduce((sum, bucket) => sum + (client[bucket.key] || 0), 0);
+  const followTotal = buckets.reduce((sum, bucket) => sum + (followup[bucket.key] || 0), 0);
+  const warmTotal = buckets.reduce((sum, bucket) => sum + (warmup[bucket.key] || 0), 0);
+  paintDashboardLegend(clientTotal, followTotal, warmTotal);
+  const rawPeak = Math.max(
+    0,
+    ...buckets.map((bucket) => Math.max(client[bucket.key] || 0, followup[bucket.key] || 0, warmup[bucket.key] || 0)),
+  );
+  const period = document.getElementById("dashboard-chart-period");
+  if (period) period.textContent = dashboardChartPeriodText(buckets, dashboardChartRange);
+  const earlier = document.getElementById("dashboard-chart-earlier");
+  const later = document.getElementById("dashboard-chart-later");
+  if (earlier) earlier.disabled = dashboardChartShift >= chartMaxShift(dashboardChartRange);
+  if (later) later.disabled = dashboardChartShift <= 0;
+  plot.replaceChildren();
+  if (!rawPeak) {
+    plot.append(el("p", "dashboard-chart-empty", "No sends in this range. Use Earlier to see past days."));
+    return;
+  }
+  const peak = niceChartPeak(rawPeak);
+  const width = 800;
+  const height = 280;
+  const left = 44;
+  const right = 12;
+  const top = 18;
+  const bottom = dashboardChartRange === "week" ? 52 : 42;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const svg = svgNode("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label": "Sends by Client, Follow-up, and Warm-up",
+  });
+  const ticks = 4;
+  for (let index = 0; index <= ticks; index += 1) {
+    const value = peak * (1 - index / ticks);
+    const y = top + (plotH * index) / ticks;
+    const line = svgNode("line", {
+      x1: left,
+      x2: left + plotW,
+      y1: y,
+      y2: y,
+      stroke: index === ticks ? "#d5dde5" : "#e8eef3",
+      "stroke-width": 1,
+    });
+    svg.append(line);
+    const label = svgNode("text", {
+      x: left - 8,
+      y: y + 4,
+      "text-anchor": "end",
+      fill: "#5b6670",
+      "font-size": "11",
+      "font-family": "Segoe UI, sans-serif",
+    });
+    label.textContent = String(Math.round(value));
+    svg.append(label);
+  }
+  const count = buckets.length;
+  const groupW = plotW / count;
+  const barW = Math.min(18, Math.max(8, groupW / 5.2));
+  const gap = 4;
+  const groupSpan = barW * 3 + gap * 2;
+  const colors = { client: "#0f5c57", followup: "#2f6fed", warmup: "#d48b1a" };
+  const series = [
+    ["client", client, "Client sends", colors.client],
+    ["followup", followup, "Follow-up", colors.followup],
+    ["warmup", warmup, "Warm-up", colors.warmup],
+  ];
+  buckets.forEach((bucket, index) => {
+    const gx = left + index * groupW + (groupW - groupSpan) / 2;
+    series.forEach(([key, totals, label, color], seriesIndex) => {
+      const value = totals[bucket.key] || 0;
+      const barH = value ? Math.max(3, (value / peak) * plotH) : 0;
+      const x = gx + seriesIndex * (barW + gap);
+      const y = top + plotH - barH;
+      const rect = svgNode("rect", {
+        x,
+        y,
+        width: barW,
+        height: barH,
+        rx: 3,
+        fill: color,
+      });
+      const tip = svgNode("title");
+      tip.textContent = `${bucket.title || bucket.label} · ${label}: ${value}`;
+      rect.append(tip);
+      svg.append(rect);
+    });
+    const axisX = left + index * groupW + groupW / 2;
+    const lines = Array.isArray(bucket.lines) && bucket.lines.length ? bucket.lines : [bucket.label];
+    lines.forEach((line, lineIndex) => {
+      const text = svgNode("text", {
+        x: axisX,
+        y: height - 16 - (lines.length - 1 - lineIndex) * 13,
+        "text-anchor": "middle",
+        fill: "#5b6670",
+        "font-size": "11",
+        "font-family": "Segoe UI, sans-serif",
+      });
+      text.textContent = line;
+      svg.append(text);
+    });
+  });
+  plot.append(svg);
+}
+
+function dashboardStat(id, label, value) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = `dashboard-stat${dashboardOpen === id ? " is-open" : ""}`;
+  card.dataset.open = id;
+  card.append(el("span", "dashboard-stat-label", label));
+  const amount = el("span", "dashboard-stat-value", value);
+  amount.title = String(value);
+  card.append(amount);
+  card.addEventListener("click", () => openDashboardList(id));
+  return card;
+}
+
+function renderDashboard() {
+  if (state.tab !== "dashboard") return;
+  const stats = document.getElementById("dashboard-stats");
+  const jobsBox = document.getElementById("dashboard-jobs");
+  if (!stats || !jobsBox) return;
+  const clients = dashboardClientCounts();
+  stats.replaceChildren(
+    dashboardStat("contacts", "Client sends today", String(todayContactSendTotal())),
+    dashboardStat("followup", "Follow-up sends today", String(todayFollowupSendTotal())),
+    dashboardStat("warmup", "Warm-up today", String(todayWarmupSendTotal())),
+    dashboardStat("records", "Client records", String(clients.records)),
+  );
+  paintDashboardList();
+  paintDashboardChart();
+  const live = allKnownJobs().filter((campaign) => (
+    campaign && ["running", "scheduled", "paused", "error"].includes(campaign.status)
+  ));
+  jobsBox.replaceChildren();
+  if (!live.length) {
+    jobsBox.append(el("p", "help", "No live job."));
+  } else {
+    live.forEach((campaign) => {
+      const row = el("div", "dashboard-job");
+      const copy = el("div", "dashboard-job-copy");
+      copy.append(el("strong", "", `${dashboardKindLabel(campaign.kind)} · ${jobStateLabel(jobVisualState(campaign))}`));
+      copy.append(el("span", "", jobCardDetail(campaign, "")));
+      const actions = el("div", "dashboard-job-actions");
+      const canResume = isPausedStatus(campaign.status);
+      const canStop = isActiveStatus(campaign.status) || isPausedStatus(campaign.status);
+      const resume = button("", "Resume");
+      resume.disabled = !canResume;
+      resume.title = canResume ? "Resume this job" : "Resume is available when the job is paused";
+      resume.addEventListener("click", () => resumeCampaign(campaign.id));
+      const stop = button("secondary", "Stop");
+      stop.disabled = !canStop;
+      stop.title = "Stop this job";
+      stop.addEventListener("click", () => stopCampaign(campaign.id));
+      const remove = button("secondary", "Remove");
+      remove.title = "Stop this job if needed and take it off the dashboard";
+      remove.addEventListener("click", () => removeCampaign(campaign.id));
+      actions.append(stop, remove, resume);
+      row.append(copy, actions);
+      jobsBox.append(row);
+    });
+  }
+}
+
 function showsSendRecord() {
   const tab = currentTab();
   return tab === "warmup" || tab === "peer" || tab === "followup" || tab === "contacts" || tab === "schedule";
@@ -5058,6 +5576,7 @@ function paintTodaySent() {
     const node = row.querySelector(".today-sent");
     if (node) node.textContent = todaySentLabel(row.dataset.accountKey);
   });
+  renderDashboard();
 }
 
 function applyCampaignToCards() {
@@ -5170,10 +5689,10 @@ function progressSummary(campaign) {
 }
 
 const JOBS = [
+  { tab: "dashboard", idle: "Today's send numbers" },
   { tab: "warmup", kind: "warmup", idle: "Warm up one business inbox" },
   { tab: "peer", kind: "peer-warmup", idle: "Warm up between your Gmail accounts" },
   { tab: "followup", kind: "followup", idle: "Reply to mail you already sent" },
-  { tab: "analyse", kind: "analyse", idle: "Read delivery reports in sent mail" },
   { tab: "contacts", kind: "campaign", idle: "Send to client lists" },
   { tab: "schedule", kind: "schedule", idle: "Schedule client emails in Gmail" },
 ];
@@ -5234,6 +5753,23 @@ function jobCardDetail(campaign, idleText) {
 
 function renderJobs() {
   for (const job of JOBS) {
+    if (job.tab === "dashboard") {
+      const card = document.getElementById("job-dashboard");
+      if (card) {
+        const live = allKnownJobs().filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
+        const mode = live.length ? "running" : "idle";
+        card.dataset.state = mode;
+        card.classList.toggle("is-current", state.tab === "dashboard");
+        card.setAttribute("aria-pressed", state.tab === "dashboard" ? "true" : "false");
+        const detail = dashboardStripText();
+        card.title = detail;
+        const stateNode = card.querySelector(".job-state");
+        const detailNode = card.querySelector(".job-detail");
+        if (stateNode) stateNode.textContent = live.length ? "Live" : "Ready";
+        if (detailNode) detailNode.textContent = detail;
+      }
+      continue;
+    }
     const list = job.tab === "peer"
       ? [...jobsOfKind("peer-warmup"), ...jobsOfKind("peer-delete")]
       : jobsOfKind(job.kind);
@@ -5455,6 +5991,7 @@ function renderProgress() {
   const shown = live.length ? live : jobs.slice(-1);
   const panel = document.getElementById("progress");
   const paint = () => {
+    renderDashboard();
     renderJobs();
     const currentJobs = jobsForTab().filter((campaign) => campaign && campaign.status && campaign.status !== "idle");
     const currentLive = currentJobs.filter((campaign) => isActiveStatus(campaign.status) || isPausedStatus(campaign.status));
@@ -5576,15 +6113,17 @@ function appendLog(line) {
 }
 
 function showTab(name) {
-  const tabs = ["warmup", "peer", "followup", "analyse", "contacts", "schedule"];
-  state.tab = tabs.includes(name) ? name : "warmup";
+  const tabs = ["dashboard", "warmup", "peer", "followup", "contacts", "schedule"];
+  state.tab = tabs.includes(name) ? name : "dashboard";
   document.body.dataset.tab = state.tab;
+  if (state.tab !== "dashboard") closeDashboardList();
   for (const tab of tabs) {
     document.getElementById(`pane-${tab}`).hidden = state.tab !== tab;
     document.getElementById(`tab-${tab}`).setAttribute("aria-selected", state.tab === tab ? "true" : "false");
   }
   renderProfiles();
   applyCampaignToCards(campaignForTab());
+  renderDashboard();
   renderProgress();
   syncButtons();
   if (!showsSendRecord()) closeSendLogModal();
@@ -5668,7 +6207,6 @@ function syncButtons() {
   document.getElementById("peer-warmup-start").hidden = state.tab !== "peer";
   document.getElementById("peer-delete-emails").hidden = state.tab !== "peer";
   document.getElementById("followup-start").hidden = state.tab !== "followup";
-  document.getElementById("analyse-start").hidden = state.tab !== "analyse";
   document.getElementById("peer-clear-connections").hidden = state.tab !== "peer";
   document.getElementById("peer-clear-connections").disabled = noApi || peerLive;
   document.getElementById("pause").hidden = !running;
@@ -5707,9 +6245,6 @@ function syncButtons() {
     document.getElementById(id).disabled = noApi || locked;
   });
   document.getElementById("followup-clear-dates").disabled = noApi || locked || tabJobBusy();
-  ["analyse-from", "analyse-to", "analyse-limit"].forEach((id) => {
-    document.getElementById(id).disabled = noApi || locked;
-  });
   if (peerLockSignature() !== state.peerLockKey) renderProfiles();
   setRowsLocked(locked);
   renderWarmupList();
@@ -5832,20 +6367,12 @@ function paintTimeHints() {
 function paintActionNote(selected) {
   const note = document.getElementById("action-note");
   if (!note) return;
-  const count = selected.length;
-  const gmails = count === 1 ? "1 Gmail" : `${count} Gmails`;
-  if (state.tab === "analyse") {
-    if (!count) {
-      note.textContent = "Check the Gmail accounts to analyse.";
-      return;
-    }
-    const from = dayLabel(document.getElementById("analyse-from").value);
-    const to = dayLabel(document.getElementById("analyse-to").value) || from;
-    const limit = Number(document.getElementById("analyse-limit").value) || 40;
-    const when = from && to && from !== to ? `${from} to ${to}` : (from || "the dates you choose");
-    note.textContent = `${gmails} · sent ${when} · open up to ${limit} each.`;
+  if (state.tab === "dashboard") {
+    note.textContent = "Dashboard does not send. Open Contacts or Schedule to start.";
     return;
   }
+  const count = selected.length;
+  const gmails = count === 1 ? "1 Gmail" : `${count} Gmails`;
   if (state.tab === "followup") {
     if (!count) {
       note.textContent = "Check the Gmail accounts that should follow up.";
@@ -5871,8 +6398,11 @@ function paintActionNote(selected) {
       note.textContent = "Check the Gmail accounts that should email clients.";
       return;
     }
-    const people = state.contacts.length;
-    const list = people ? `${people} shared contact${people === 1 ? "" : "s"} · ` : "No shared list · ";
+    const people = contactsMatchingCountry(state.contacts, "shared").length;
+    const filtered = countryFilterSelection.shared.size && people !== state.contacts.length;
+    const list = people
+      ? `${people} shared contact${people === 1 ? "" : "s"}${filtered ? " in the selected countries" : ""} · `
+      : (countryFilterSelection.shared.size ? "No shared contacts in the selected countries · " : "No shared list · ");
     const wait = gapLabel(document.getElementById("interval-time").value, false);
     note.textContent = `${gmails} · ${list}${wait} between emails from the same Gmail.`;
     return;
@@ -5912,14 +6442,16 @@ function refreshStartButton() {
     const list = state.prefs[account.key]?.contacts;
     return Array.isArray(list) && list.length > 0;
   });
-  const covered = namesReady && (state.contacts.length > 0 || ownLists);
-  const scheduleCovered = namesReady && (scheduleSharedContacts().length > 0 || ownLists);
+  const sharedReady = contactsMatchingCountry(state.contacts, "shared").length > 0;
+  const scheduleWhich = scheduleSharedSource() === "schedule" ? "schedule" : "shared";
+  const scheduleReadyList = contactsMatchingCountry(scheduleSharedContacts(), scheduleWhich).length > 0;
+  const covered = namesReady && (sharedReady || ownLists);
+  const scheduleCovered = namesReady && (scheduleReadyList || ownLists);
   const apiReady = Boolean(api) && !state.busy;
   const contactsIdle = apiReady;
   const warmupIdle = apiReady;
   const peerIdle = apiReady;
   const followupIdle = apiReady;
-  const analyseIdle = apiReady;
   const emailInterval = Number(document.getElementById("interval-time").value);
   const betweenAccounts = Number(document.getElementById("between-accounts").value);
   const templatesReady = customTemplatesReady();
@@ -6003,13 +6535,6 @@ function refreshStartButton() {
   document.getElementById("followup-sequence").disabled = !(followupIdle && sequenceAccounts.length > 0 && followupTextReady && followupInterval >= 10 && followupInterval <= 86400);
   document.getElementById("warmup-plan-apply").disabled = !(peerIdle && peerAccounts.length >= 1);
   document.getElementById("warmup-plan-run").disabled = !peerReady;
-  const analyseFrom = String(document.getElementById("analyse-from").value || "").trim();
-  const analyseTo = String(document.getElementById("analyse-to").value || "").trim() || analyseFrom;
-  const analyseLimit = Number(document.getElementById("analyse-limit").value);
-  const analyseDateOk = /^\d{4}-\d{2}-\d{2}$/.test(analyseFrom) && /^\d{4}-\d{2}-\d{2}$/.test(analyseTo) && analyseTo >= analyseFrom;
-  const analyseAccounts = selected.filter((account) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email));
-  const analyseReady = analyseIdle && analyseAccounts.length > 0 && analyseDateOk && analyseLimit >= 1 && analyseLimit <= 200;
-  document.getElementById("analyse-start").disabled = !analyseReady;
   paintActionNote(selected);
   paintPeerConnections();
 }
