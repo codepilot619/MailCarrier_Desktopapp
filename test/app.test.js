@@ -55,7 +55,7 @@ const { analyseSentQuery, mergeSavedAnalysis, parseDeliveryReport } = require(".
 const { applyFollowupTemplate, followupSentQuery, formatScheduleLabel, gmailScheduleFieldText, nextFollowupScheduleAt, normalizeFollowupDay, parseScheduleLocal, scheduleJitterMinutes, scheduleWindowSlots } = require("../lib/followup");
 const { addConnection, nextPeer, peerForSend, peerIntro, peerReply, repliesForMailbox, validatePeerWarmupInput, warmupMarkerFrom } = require("../lib/peer-warmup");
 const { sampleTemplateFiles } = require("../lib/template-samples");
-const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, replyButtonPointInPage, searchHasResultInPage, searchScopeReadyInPage, searchBoxHasQuery, waitForFollowupSearchResults, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage, WARMUP_SEARCH_TIMEOUT_MS } = require("../lib/gmail");
+const { accountsFromListPayloads, accountsFromListRows, attachAccountNames, atomMailboxFromFeed, clickComposeButtonInPage, combineDetectedMailboxes, MAILBOX_PROBE_LIMIT, feedProbeSettled, mailboxesFromFeeds, probeAllInPage, signedInMailboxes, mailboxesFromHints, mergeMailboxAccounts, withKnownIndex, composeButtonPointInPage, composeOpenPlan, expandCollapsedComposeInPage, exactReplyQuery, exactThreadPointInPage, firstPersonalName, mailboxNameKey, followupOpenPointInPage, followupResultsAlreadyOpen, followupRowIdentity, followupSearchSettledInPage, followupSearchSnapshotInPage, followupThreadListInPage, openFollowupThreadHashInPage, gmailAccountIndex, inboxNavigationPlan, goToInbox, openGmailPage, inboxReady, isLoginUrl, mailboxMatches, nameFromAccountLabel, notSpamClearedInPage, openComposeRouteInPage, openedMessageCountInPage, openedMessagesFromMailboxInPage, threadHasDraftInPage, discardOpenDraftInPage, confirmDiscardDraftInPage, expandCollapsedDraftInPage, readInspectedComposeInPage, writeInspectedComposeInPage, openedSubjectMatchesInPage, pickAccountName, plainFromHtml, reportNotSpamPointInPage, deleteThreadPointInPage, clickDeleteToolbarButtonInPage, warmupRowCheckboxPointInPage, closeExtraGmailPages, setProtectedTargetLookup, replySendPointInPage, replyButtonPointInPage, replyBodyReadyInPage, searchHasResultInPage, searchScopeReadyInPage, searchBoxHasQuery, waitForFollowupSearchResults, gmailSearchUrl, warmupSearchQuery, warmupSearchToken, warmupThreadListInPage, WARMUP_SEARCH_TIMEOUT_MS } = require("../lib/gmail");
 const {
   MoreLoginClient,
   mergeProfileLists,
@@ -5853,6 +5853,93 @@ test("a warm-up reply finds the Reply pill under the open message, not inside th
   assert.equal(point.x, 125);
   assert.equal(point.y, 638);
   assert.equal(footerReply.scrolled, true);
+});
+
+test("a warm-up reply ignores Gmail suggested replies and clicks the Reply pill", () => {
+  function node(spec) {
+    return {
+      nodeType: 1,
+      className: spec.className || "",
+      innerText: spec.text || "",
+      textContent: spec.text || "",
+      getAttribute(name) {
+        if (name === "role") return spec.role || "button";
+        if (name === "aria-label") return spec.aria || spec.text || "";
+        if (name === "data-tooltip") return spec.tooltip || "";
+        return "";
+      },
+      getBoundingClientRect() {
+        return spec.rect;
+      },
+      closest() {
+        return null;
+      },
+      scrollIntoView() {
+        this.scrolled = true;
+      },
+    };
+  }
+  const chip = node({
+    text: "Where are you based?",
+    aria: "Reply with Where are you based?",
+    rect: { width: 180, height: 32, left: 80, top: 560 },
+  });
+  const chip2 = node({
+    text: "How much do you charge?",
+    aria: "Suggested reply: How much do you charge?",
+    rect: { width: 200, height: 32, left: 280, top: 560 },
+  });
+  const reply = node({
+    text: "Reply",
+    aria: "Reply",
+    className: "gA-reply",
+    rect: { width: 90, height: 36, left: 80, top: 620 },
+  });
+  reply.closest = (selector) => (String(selector).includes(".gA") ? reply : null);
+  const document = {
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [chip, chip2, reply];
+    },
+  };
+  const point = vm.runInNewContext(`(${replyButtonPointInPage.toString()})()`, {
+    document,
+    window: { getComputedStyle: () => ({ visibility: "visible", display: "inline", opacity: "1" }) },
+  });
+  assert.equal(point.x, 125);
+  assert.equal(point.y, 638);
+  assert.equal(reply.scrolled, true);
+  assert.equal(chip.scrolled, undefined);
+});
+
+test("a warm-up reply treats a contenteditable Gmail box as the reply form", () => {
+  const box = {
+    nodeType: 1,
+    className: "Am Al editable LW-avf",
+    isContentEditable: true,
+    getAttribute(name) {
+      if (name === "contenteditable") return "true";
+      if (name === "g_editable") return "";
+      if (name === "aria-label") return "Body";
+      return "";
+    },
+    getBoundingClientRect() {
+      return { width: 480, height: 120, left: 40, top: 400 };
+    },
+  };
+  const document = {
+    querySelectorAll(selector) {
+      if (String(selector).includes("textbox") || String(selector).includes("contenteditable")) return [box];
+      return [];
+    },
+  };
+  const ready = vm.runInNewContext(`(${replyBodyReadyInPage.toString()})()`, {
+    document,
+    window: { getComputedStyle: () => ({ visibility: "visible", display: "block" }) },
+  });
+  assert.equal(ready, true);
 });
 
 test("a warm-up reply skips a disabled Reply control", () => {
