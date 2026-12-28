@@ -6252,6 +6252,22 @@ test("a reply searches the exact email and does not open a newer different one",
   assert.equal(bannerPoint.y, 140);
   assert.equal(innerNotSpam.scrolled, true);
   assert.equal(wideBanner.scrolled, undefined);
+  const reportAsNotSpam = spamButton("Report as not spam", 220);
+  reportAsNotSpam.rect = { width: 160, height: 32, left: 40, top: 220 };
+  const whySpamDocument = {
+    querySelectorAll(selector) {
+      return String(selector).includes("button") || String(selector).includes("aria-label")
+        ? [reportAsNotSpam]
+        : [];
+    },
+  };
+  const whyPoint = vm.runInNewContext(`(${reportNotSpamPointInPage.toString()})()`, {
+    document: whySpamDocument,
+    window: spamWindow,
+  });
+  assert.equal(whyPoint.x, 88);
+  assert.equal(whyPoint.y, 236);
+  assert.equal(reportAsNotSpam.scrolled, true);
   spamDocument.body.innerText = "Conversation unmarked as spam.";
   assert.equal(vm.runInNewContext(`(${notSpamClearedInPage.toString()})()`, {
     document: spamDocument,
