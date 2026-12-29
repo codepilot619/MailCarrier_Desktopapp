@@ -304,10 +304,31 @@ test("the shared list export keeps the remaining contacts in order", () => {
   assert.equal(html.includes('id="dashboard-list-modal"'), true);
   assert.equal(html.includes('id="dashboard-chart"'), true);
   assert.equal(html.includes('id="dashboard-jobs"'), true);
+  assert.equal(html.includes('id="dashboard-today"'), true);
+  assert.equal(html.includes("Click a number to open its list"), true);
+  assert.equal(html.includes("Daily warm-up plan"), false);
+  assert.equal(html.includes('id="warmup-plan-apply"'), false);
+  assert.equal(html.includes('id="warmup-plan-run"'), false);
+  assert.equal(html.includes("How a period works"), false);
   const renderer = fs.readFileSync(path.join(__dirname, "..", "renderer", "renderer.js"), "utf8");
   assert.equal(renderer.includes("function renderDashboard"), true);
+  assert.equal(renderer.includes("function todayContactSendTotal"), true);
+  const contactTotalFn = renderer.slice(
+    renderer.indexOf("function todayContactSendTotal"),
+    renderer.indexOf("function dashboardClientCounts"),
+  );
+  assert.equal(contactTotalFn.includes("todaySentCount"), false);
+  assert.equal(contactTotalFn.includes("sendLog?.contacts"), true);
+  assert.equal(renderer.includes("formatChartTick"), true);
+  assert.equal(renderer.includes('lines: [weekday, dayLabel]'), true);
+  assert.equal(renderer.includes("weekend: date.getDay() === 0 || date.getDay() === 6"), true);
   assert.equal(renderer.includes("function removeCampaign"), true);
   assert.equal(renderer.includes("dashboard-job-actions"), true);
+  assert.equal(renderer.includes("dashboard-stat-hint"), true);
+  assert.equal(renderer.includes("Nothing is running"), true);
+  assert.equal(renderer.includes('["Client", "Gmail", "Country", "Status", "Date"]'), true);
+  assert.equal(renderer.includes("function clientSentDate"), true);
+  assert.equal(html.includes("The date is the day that client was sent"), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

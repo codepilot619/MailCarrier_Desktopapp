@@ -8,7 +8,7 @@ const gmail = require("./lib/gmail");
 const { MoreLoginClient, normalizeBaseUrl } = require("./lib/morelogin");
 const { mergeGmailStatus } = require("./lib/sheet-status");
 const { analysisRecord } = require("./lib/analyse");
-const { localDayKey, sequenceAccounts, todayWarmupLimit, withoutLeftOff, withoutSent } = require("./lib/clients");
+const { withoutLeftOff, withoutSent } = require("./lib/clients");
 const { parseScheduleLocal } = require("./lib/followup");
 const { Store, businessesFromInput, contactsSentToday, cvForEmail, followupRecord, mergeAccountPref, rememberCountry, rememberSenderName, syncCvs, warmupRecord } = require("./lib/store");
 const { validatePeerWarmupInput, warmupMarkerFrom, WARMUP_MARKER } = require("./lib/peer-warmup");
@@ -558,7 +558,6 @@ function saveWarmup(partial = {}) {
     if (partial.company != null) next.company = String(partial.company).trim().slice(0, 200);
     if (partial.clientName != null) next.clientName = String(partial.clientName).trim().slice(0, 120);
   }
-  if (partial.plan != null) next.plan = partial.plan;
   const saved = warmupRecord(next);
   store.data.warmup = saved;
   store.save();
@@ -1773,91 +1772,6 @@ function saveAnalysis(partial = {}) {
     }
   });
 
-  ipcMain.handle("warmup:apply-plan", (_event, payload) => {
-    const chosen = Array.isArray(payload?.accounts) ? payload.accounts.filter((account) => account.selected) : [];
-    const available = takeFreeProfiles(chosen);
-    if (!available.ok) return { ok: false, error: available.error };
-    const selected = available.kept;
-    if (!selected.length) return { ok: false, error: "Check the Gmail accounts that should use today's max." };
-    let warmup;
-    try {
-      warmup = saveWarmup({
-        peerIntervalSeconds: payload?.intervalSeconds,
-        peerPeriods: payload?.periods,
-        plan: payload?.plan,
-      });
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
-    const limit = todayWarmupLimit(warmup.plan);
-    if (!warmup.plan.startedAt) warmup.plan.startedAt = localDayKey();
-    store.data.warmup = warmupRecord({ ...warmup, plan: warmup.plan });
-    try {
-      saveAccountRows(selected.map((account) => {
-        const copy = { ...account };
-        delete copy.limit;
-        delete copy.limitTab;
-        return copy;
-      }));
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
-    log("info", `Today's warm-up max is ${limit}.`);
-    return { ok: true, warmup: store.data.warmup, prefs: store.data.accountPrefs, limit };
-  });
-
-  ipcMain.handle("warmup:run-plan", (_event, payload) => {
-    const chosen = Array.isArray(payload?.accounts) ? payload.accounts.filter((account) => account.selected) : [];
-    const available = takeFreeProfiles(chosen);
-    if (!available.ok) return { ok: false, error: available.error, warmup: store.data.warmup };
-    const selected = available.kept;
-    let warmup;
-    try {
-      const templates = templatePayload(payload);
-      if (Object.keys(templates).length) saveSettings(templates);
-      warmup = saveWarmup({
-        peerIntervalSeconds: payload?.intervalSeconds,
-        peerPeriods: payload?.periods,
-        plan: payload?.plan,
-      });
-    } catch (error) {
-      return { ok: false, error: error.message };
-    }
-    const today = localDayKey();
-    if (warmup.plan.lastRunDay === today) {
-      return { ok: false, error: "Today's warm-up already ran. Start Gmail warm-up still runs when you press it.", warmup };
-    }
-    const input = {
-      accounts: selected,
-      intervalSeconds: warmup.peerIntervalSeconds,
-      periods: warmup.peerPeriods,
-      connections: store.data.gmailConnections || [],
-      language: store.data.settings.language,
-      includeAttach: store.data.settings.mentionAttachment !== false,
-      ...outboundTemplates(store.data.settings),
-    };
-    const errors = validatePeerWarmupInput(input);
-    if (errors.length) return { ok: false, error: errors.slice(0, 3).join(" "), warmup };
-    try {
-      saveAccountRows(payload?.accounts || []);
-    } catch (error) {
-      return { ok: false, error: error.message, warmup };
-    }
-    if (!warmup.plan.startedAt) warmup.plan.startedAt = today;
-    store.data.warmup = warmupRecord(warmup);
-    store.save();
-    try {
-      const view = hub.start(createPeerWarmupCampaign(input));
-      store.data.warmup.plan.lastRunDay = today;
-      store.data.warmup = warmupRecord(store.data.warmup);
-      store.save();
-      log("info", `Today's Gmail warm-up is running for ${selected.length} accounts.`);
-      return { ok: true, campaign: view, campaigns: hub.views(), warmup: store.data.warmup, gmailConnections: store.data.gmailConnections || [] };
-    } catch (error) {
-      return { ok: false, error: error.message, warmup: store.data.warmup };
-    }
-  });
-
   ipcMain.handle("followup:start", (_event, payload) => {
     const chosen = Array.isArray(payload?.accounts) ? payload.accounts.filter((account) => account.selected) : [];
     const available = takeFreeProfiles(chosen);
@@ -1893,51 +1807,6 @@ function saveAnalysis(partial = {}) {
       const view = hub.start(createFollowupCampaign(input));
       log("info", `Following up from ${selected.length} Gmail account${selected.length === 1 ? "" : "s"}.`);
       return { ok: true, campaign: view, campaigns: hub.views(), followup };
-    } catch (error) {
-      return { ok: false, error: error.message, followup };
-    }
-  });
-
-  ipcMain.handle("followup:start-due", (_event, payload) => {
-    const chosen = Array.isArray(payload?.accounts) ? payload.accounts.filter((account) => account.selected) : [];
-    const available = takeFreeProfiles(chosen);
-    if (!available.ok) return { ok: false, error: available.error };
-    const selected = available.kept;
-    let followup;
-    try {
-      followup = saveFollowup({
-        body: payload?.body,
-        from: payload?.from,
-        to: payload?.to,
-        date: payload?.date ?? payload?.from,
-        intervalSeconds: payload?.intervalSeconds,
-        steps: payload?.steps,
-      });
-      saveAccountRows(payload?.accounts || []);
-    } catch (error) {
-      return { ok: false, error: error.message, followup };
-    }
-    const accounts = sequenceAccounts(selected, store.data.clients, followup.steps);
-    if (!accounts.length) {
-      return { ok: true, due: 0, followup, message: "No follow-up is due. A client is due after the step's days, until they reply or the address bounces." };
-    }
-    const periodFrom = followup.from || followup.date || localDayKey();
-    const input = {
-      accounts,
-      body: followup.body,
-      from: periodFrom,
-      to: followup.to,
-      date: periodFrom,
-      intervalSeconds: followup.intervalSeconds,
-      useCustomFollowups: store.data.settings.useCustomFollowups === true,
-      customFollowups: store.data.settings.customFollowups,
-    };
-    const errors = validateFollowupInput(input);
-    if (errors.length) return { ok: false, error: errors.slice(0, 3).join(" "), followup };
-    try {
-      const view = hub.start(createFollowupCampaign(input));
-      log("info", `Running due follow-ups from ${accounts.length} Gmail account${accounts.length === 1 ? "" : "s"}.`);
-      return { ok: true, due: accounts.length, campaign: view, campaigns: hub.views(), followup };
     } catch (error) {
       return { ok: false, error: error.message, followup };
     }

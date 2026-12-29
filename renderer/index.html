@@ -73,32 +73,35 @@
       <p id="last-history" class="history"></p>
       <div class="panel-body">
         <div id="pane-dashboard" role="tabpanel">
-          <div class="pane-intro">
-            <h2 class="pane-title">Dashboard</h2>
+          <div class="pane-intro dashboard-intro">
+            <h2 class="pane-title">Today</h2>
+            <p id="dashboard-today" class="help">Click a number to open its list.</p>
           </div>
           <div id="dashboard-stats" class="dashboard-stats"></div>
-          <div class="dashboard-charts">
-            <div class="dashboard-chart-head">
-              <h3 class="block-label">Sends</h3>
-              <div class="dashboard-chart-tools">
-                <div id="dashboard-chart-range" class="dashboard-chart-range" role="tablist" aria-label="Chart range">
-                  <button type="button" data-range="day" aria-pressed="true">Day</button>
-                  <button type="button" data-range="week" aria-pressed="false">Week</button>
-                  <button type="button" data-range="month" aria-pressed="false">Month</button>
-                </div>
-                <div class="dashboard-chart-nav">
-                  <button id="dashboard-chart-earlier" type="button" class="secondary">Earlier</button>
-                  <span id="dashboard-chart-period"></span>
-                  <button id="dashboard-chart-later" type="button" class="secondary">Later</button>
+          <div class="dashboard-main">
+            <section class="dashboard-charts" aria-labelledby="dashboard-sends-label">
+              <div class="dashboard-chart-head">
+                <h3 id="dashboard-sends-label" class="block-label">Sends</h3>
+                <div class="dashboard-chart-tools">
+                  <div id="dashboard-chart-range" class="dashboard-chart-range" role="tablist" aria-label="Chart range">
+                    <button type="button" data-range="day" aria-pressed="true">Day</button>
+                    <button type="button" data-range="week" aria-pressed="false">Week</button>
+                    <button type="button" data-range="month" aria-pressed="false">Month</button>
+                  </div>
+                  <div class="dashboard-chart-nav">
+                    <button id="dashboard-chart-earlier" type="button" class="secondary">Earlier</button>
+                    <span id="dashboard-chart-period"></span>
+                    <button id="dashboard-chart-later" type="button" class="secondary">Later</button>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div id="dashboard-chart" class="dashboard-chart"></div>
-            <p id="dashboard-chart-legend" class="help dashboard-chart-legend"></p>
-          </div>
-          <div class="form-block dashboard-live">
-            <h3 class="block-label">Live jobs</h3>
-            <div id="dashboard-jobs"></div>
+              <p id="dashboard-chart-legend" class="dashboard-chart-legend"></p>
+              <div id="dashboard-chart" class="dashboard-chart"></div>
+            </section>
+            <section class="dashboard-live" aria-labelledby="dashboard-live-label">
+              <h3 id="dashboard-live-label" class="block-label">Live jobs</h3>
+              <div id="dashboard-jobs"></div>
+            </section>
           </div>
         </div>
 
@@ -151,33 +154,38 @@
         <div id="pane-peer" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Gmail warm-up</h2>
-            <p class="help">Checked Gmails email each other, then reply. Delete emails is a separate job.</p>
           </div>
           <div class="form-block">
-            <h3 class="block-label">Connections</h3>
-            <p id="peer-connections" class="help">No connections saved.</p>
-            <div class="row-actions">
-              <button id="peer-show-connections" type="button" class="secondary">Show connections</button>
-              <button id="peer-clear-connections" type="button" class="linkish">Clear connections</button>
+            <div class="list-block-head">
+              <div>
+                <h3 class="block-label">Connections</h3>
+                <p id="peer-connections" class="help">No connections saved.</p>
+              </div>
+              <div class="row-actions">
+                <button id="peer-show-connections" type="button" class="secondary">Show</button>
+                <button id="peer-clear-connections" type="button" class="linkish">Clear</button>
+              </div>
+            </div>
+            <h3 class="block-label peer-run-label">Run settings</h3>
+            <div class="split">
+              <label class="field" for="peer-interval">Seconds between emails
+                <span class="time-line">
+                  <input id="peer-interval" type="number" min="3" max="86400" value="600">
+                  <span id="peer-interval-hint" class="time-hint">10 min</span>
+                </span>
+              </label>
+              <label class="field" for="peer-periods">Warm-up periods
+                <input id="peer-periods" type="number" min="1" max="30" value="1">
+              </label>
             </div>
           </div>
-          <div class="form-block">
-            <h3 class="block-label">Run settings</h3>
-            <label class="field" for="peer-interval">Seconds between warm-up emails
-              <span class="time-line">
-                <input id="peer-interval" type="number" min="3" max="86400" value="600">
-                <span id="peer-interval-hint" class="time-hint">10 min</span>
-              </span>
-            </label>
-            <label class="field" for="peer-periods">Warm-up periods
-              <input id="peer-periods" type="number" min="1" max="30" value="1">
-            </label>
-            <p class="help">This wait sits between the warm-up emails. Replies start as soon as sending finishes.</p>
+          <details class="more">
+            <summary>Message and replies</summary>
             <label class="checkline" for="use-custom-templates-peer">
               <input id="use-custom-templates-peer" type="checkbox">
               Use my subject and body templates
             </label>
-            <p class="help">This is the same choice as on Contacts and Business warm-up. The first email uses those templates. Subjects and bodies are edited on Contacts. The subject ends with (w-u) unless you use a custom index.</p>
+            <p class="help">Same templates as Contacts. The subject ends with (w-u) unless you set a custom index.</p>
             <label class="checkline" for="use-custom-warmup-index">
               <input id="use-custom-warmup-index" type="checkbox">
               Use a custom index
@@ -186,20 +194,17 @@
               <label class="field" for="warmup-index">Index after the subject
                 <input id="warmup-index" type="text" maxlength="40" placeholder="w-u" autocomplete="off" spellcheck="false">
               </label>
-              <p class="help">Type the word only, such as hello. The subject ends with (hello), and replies search for that same text.</p>
+              <p class="help">Type the word only. The subject ends with (hello), and replies search for that same text.</p>
             </div>
-          </div>
-          <div class="form-block">
-            <h3 class="block-label">Reply emails</h3>
             <label class="checkline" for="use-custom-replies">
               <input id="use-custom-replies" type="checkbox">
               Use my reply emails
             </label>
-            <p class="help">Checked: each warm-up reply picks one email from this list at random. Unchecked: each reply uses a built-in reply.</p>
+            <p class="help">On: each reply picks a saved email. Off: each reply uses a built-in reply.</p>
             <div id="custom-reply-editor" hidden>
-              <p class="help">Search the list and click a line to read the full reply. [Name] and {sender} are your first name, [Recipient] is the other Gmail's first name, [Company] is Metaroom, and [Country] is the Country field on that Gmail. Import a CSV or TXT file to add many replies. In TXT, put --- on its own line between replies. In CSV, each row is one reply. Download TXT and CSV saves sample reply files.</p>
+              <p class="help">[Name] and {sender} are your first name. [Recipient] is the other Gmail. TXT uses --- between replies.</p>
               <label class="field" for="custom-reply-input">Reply email
-                <textarea id="custom-reply-input" rows="4" maxlength="8000" placeholder="Thanks for your email.&#10;&#10;Best regards,&#10;[Name]"></textarea>
+                <textarea id="custom-reply-input" rows="3" maxlength="8000" placeholder="Thanks for your email.&#10;&#10;Best regards,&#10;[Name]"></textarea>
               </label>
               <div class="row-actions">
                 <button id="custom-reply-add" type="button" class="secondary">Add reply</button>
@@ -219,40 +224,18 @@
                 </div>
               </div>
             </div>
-          </div>
-          <details class="more">
-            <summary>Daily warm-up plan</summary>
-            <p class="help">A checked Gmail starts at a small daily max. The max rises each day until the cap. Apply today's max saves this plan. Run today's warm-up starts the Gmail warm-up once today. Start Gmail warm-up still runs whenever you press it.</p>
-            <div class="split split-3">
-              <label class="field" for="warmup-plan-start">Starting max
-                <input id="warmup-plan-start" type="number" min="1" max="500" value="5">
-              </label>
-              <label class="field" for="warmup-plan-step">Add each day
-                <input id="warmup-plan-step" type="number" min="0" max="500" value="5">
-              </label>
-              <label class="field" for="warmup-plan-cap">Cap
-                <input id="warmup-plan-cap" type="number" min="1" max="500" value="20">
-              </label>
-            </div>
-            <p id="warmup-plan-today" class="help">Today's max is 5.</p>
-            <div class="row-actions">
-              <button id="warmup-plan-apply" type="button" class="secondary">Apply today's max</button>
-              <button id="warmup-plan-run" type="button">Run today's warm-up</button>
-            </div>
-          </details>
-          <details class="more">
-            <summary>How a period works</summary>
-            <p class="help">Each checked Gmail sends one warm-up email. It prefers a checked Gmail it is not connected to that still has fewer than 2 warm-up emails this period. If every new Gmail already has 2, it still emails one it is not connected to. If it is already connected to every other checked Gmail, it still sends to the one with the fewest warm-up emails this period. The company name is Metaroom. The first email uses the built-in language templates, or your subject and body templates when that checkbox is on. The subject ends with (w-u), or with your custom index when that box is checked. If the compose window did not open, that Gmail is tried two more times. If one Gmail still hits an error, warm-up continues with the next Gmail. After the last email, each mailbox replies once for every warm-up email it got. Use my reply emails picks one saved reply at random. Leave that checkbox off to use a built-in reply. For replies, the app first searches Spam for the same index, opens every match, and clicks Report not spam. When Spam has no more index matches, it searches Inbox and replies there. The Gmail that sent a Spam match is marked Warming up. If that email was not in Spam, the Gmail that sent it is marked Active. One Spam message keeps that sending Gmail on Warming up. Later periods prefer a Gmail that is not connected yet, and still send when every selected Gmail is already connected.</p>
           </details>
         </div>
 
         <div id="pane-followup" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Follow-up</h2>
-            <p class="help">Reply to mail sent in this period. Click a Gmail to see its send record.</p>
           </div>
           <div class="form-block">
-            <h3 class="block-label">One-shot follow-up</h3>
+            <div class="list-block-head">
+              <h3 class="block-label">Sent period</h3>
+              <button id="followup-clear-dates" type="button" class="linkish">Clear dates</button>
+            </div>
             <div class="split">
               <label class="field" for="followup-from">From
                 <input id="followup-from" type="date">
@@ -261,22 +244,17 @@
                 <input id="followup-to" type="date">
               </label>
             </div>
-            <div class="row-actions">
-              <button id="followup-clear-dates" type="button" class="linkish">Clear dates</button>
-            </div>
-            <p class="help">Leave To empty to use only From. Clear dates removes the sent period on every Gmail, so those accounts use the period above.</p>
             <label class="field" for="followup-body">Follow-up email
-              <textarea id="followup-body" rows="6" spellcheck="true" placeholder="Hi,&#10;&#10;Just following up on my previous email.&#10;&#10;Best regards,&#10;{sender}"></textarea>
+              <textarea id="followup-body" rows="3" spellcheck="true" placeholder="Hi,&#10;&#10;Just following up on my previous email.&#10;&#10;Best regards,&#10;{sender}"></textarea>
             </label>
             <label class="checkline" for="use-custom-followups">
               <input id="use-custom-followups" type="checkbox">
               Use my follow-up emails
             </label>
-            <p class="help">Checked: each follow-up picks one email from this list at random. Unchecked: each follow-up uses the email above.</p>
             <div id="custom-followup-editor" hidden>
-              <p class="help">Search the list and click a line to read the full follow-up. {sender} and [Name] are that Gmail's first name. [Country] is the Country field on that Gmail. Import a CSV or TXT file to add many follow-ups. In TXT, put --- on its own line between follow-ups. In CSV, each row is one follow-up. Download TXT and CSV saves sample follow-up files.</p>
+              <p class="help">On: each follow-up picks a saved email. {sender} and [Name] are that Gmail's first name. TXT uses --- between follow-ups.</p>
               <label class="field" for="custom-followup-input">Follow-up email to add
-                <textarea id="custom-followup-input" rows="4" maxlength="8000" placeholder="Hi,&#10;&#10;Just checking in.&#10;&#10;Best regards,&#10;[Name]"></textarea>
+                <textarea id="custom-followup-input" rows="3" maxlength="8000" placeholder="Hi,&#10;&#10;Just checking in.&#10;&#10;Best regards,&#10;[Name]"></textarea>
               </label>
               <div class="row-actions">
                 <button id="custom-followup-add" type="button" class="secondary">Add follow-up</button>
@@ -304,71 +282,20 @@
                 <span id="followup-interval-hint" class="time-hint">10 min</span>
               </span>
             </label>
-            <p class="help">After one Gmail sends a follow-up, the next selected Gmail waits this long, give or take 5 seconds. The shortest choice is 10 seconds. A Gmail with no matching mail is skipped, and the next one starts immediately.</p>
           </div>
-          <details class="more">
-            <summary>Scheduled sequence</summary>
-            <p class="help">After a client email is sent, step 1 and step 2 go out when their days have passed. A reply or a bounced address stops the sequence. A step with its own email keeps that text. An empty step uses a saved follow-up email when that checkbox is on, and otherwise uses the follow-up email above. The follow-up button still uses the sent period.</p>
-            <div class="split">
-              <label class="field" for="followup-step1-days">Step 1 after days
-                <input id="followup-step1-days" type="number" min="0" max="365" value="3">
-              </label>
-              <label class="field" for="followup-step2-days">Step 2 after days
-                <input id="followup-step2-days" type="number" min="0" max="365" value="7">
-              </label>
-            </div>
-            <label class="field" for="followup-step1-body">Step 1 email
-              <textarea id="followup-step1-body" rows="3" spellcheck="true" placeholder="Leave empty to use the follow-up above, or a saved follow-up when that box is on."></textarea>
-            </label>
-            <label class="field" for="followup-step2-body">Step 2 email
-              <textarea id="followup-step2-body" rows="3" spellcheck="true" placeholder="Leave empty to use the follow-up above, or a saved follow-up when that box is on."></textarea>
-            </label>
-            <div class="row-actions">
-              <button id="followup-sequence" type="button">Run due follow-ups</button>
-            </div>
-          </details>
-          <details class="more">
-            <summary>Which emails get a reply</summary>
-            <p class="help">The app searches Sent mail in that period for threads that still have only one message from you. A draft in that thread is deleted before the reply. Selected Gmails take turns, one follow-up each, until each reaches its Max. Once a search has no matches left, that Gmail is not searched again. If one Gmail hits an error, follow-up continues with the next Gmail.</p>
-          </details>
         </div>
 
         <div id="pane-schedule" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Schedule</h2>
-            <p class="help">Set one start and end for every checked Gmail. Emails land at random times in that window, at least 10 minutes apart. Contacts still sends now.</p>
           </div>
           <div class="form-block">
-            <h3 class="block-label">Shared list</h3>
-            <div class="tabs source-tabs" role="tablist" aria-label="Which shared list scheduling uses">
-              <button id="schedule-source-schedule" type="button" role="tab" aria-selected="false">Schedule list</button>
-              <button id="schedule-source-contacts" type="button" role="tab" aria-selected="true">Contacts list</button>
+            <div class="list-block-head">
+              <h3 class="block-label">Scheduled sending</h3>
+              <label class="send-schedule-field schedule-send-count">Emails on the start date
+                <input id="schedule-send-count" type="number" min="1" max="500" value="20">
+              </label>
             </div>
-            <p id="schedule-source-note" class="help">Scheduling uses the Contacts shared list, from the front.</p>
-            <p class="help">Import skips addresses that were already sent. Country filter limits who is scheduled.</p>
-            <div class="row-actions">
-              <button id="schedule-import-contacts" type="button">Import shared list</button>
-              <button id="schedule-export-contacts" type="button" class="secondary">Export shared list</button>
-              <button id="schedule-clear-contacts" type="button" class="linkish">Clear</button>
-            </div>
-            <div id="schedule-file-lists" class="shared-lists"></div>
-            <div class="contact-toolbar">
-              <input id="schedule-contact-search" type="search" placeholder="Search schedule contacts" aria-label="Search schedule contacts">
-              <details class="country-filter" id="schedule-country-filter" hidden>
-                <summary>Country</summary>
-                <div class="country-filter-menu" id="schedule-country-filter-menu"></div>
-              </details>
-            </div>
-            <div id="schedule-contacts-preview" class="preview">
-              <p class="help">No schedule contacts yet.</p>
-            </div>
-          </div>
-          <div class="form-block">
-            <h3 class="block-label">Scheduled sending</h3>
-            <p class="help">Times follow that Gmail's timezone. The number is how many emails each Gmail may have on the start date.</p>
-            <label class="send-schedule-field schedule-send-count">Emails on the start date
-              <input id="schedule-send-count" type="number" min="1" max="500" value="20">
-            </label>
             <div class="send-schedule-apply">
               <label class="send-schedule-field">Start date
                 <input id="schedule-apply-date" type="date">
@@ -388,24 +315,53 @@
               <input id="schedule-per-gmail" type="checkbox">
               Set a different window on each Gmail
             </label>
-            <p id="schedule-shared-preview" class="help">Set the start and end once. Every checked Gmail uses that window.</p>
+            <p id="schedule-shared-preview" class="help schedule-window-preview">Set the start and end once. Every checked Gmail uses that window.</p>
             <div id="send-schedule-list"></div>
+          </div>
+          <div class="form-block">
+            <div class="list-block-head">
+              <h3 class="block-label">Who to schedule</h3>
+              <div class="tabs source-tabs" role="tablist" aria-label="Which shared list scheduling uses">
+                <button id="schedule-source-contacts" type="button" role="tab" aria-selected="true">Contacts list</button>
+                <button id="schedule-source-schedule" type="button" role="tab" aria-selected="false">Schedule list</button>
+              </div>
+            </div>
+            <p id="schedule-source-note" class="help">Scheduling uses the Contacts shared list, from the front.</p>
+            <div class="list-block-head schedule-list-tools">
+              <div class="row-actions">
+                <button id="schedule-import-contacts" type="button">Import contacts list</button>
+                <button id="schedule-export-contacts" type="button" class="secondary">Export contacts list</button>
+                <button id="schedule-clear-contacts" type="button" class="linkish">Clear</button>
+              </div>
+            </div>
+            <div id="schedule-file-lists" class="shared-lists"></div>
+            <div class="contact-toolbar">
+              <input id="schedule-contact-search" type="search" placeholder="Search this list" aria-label="Search schedule contacts">
+              <details class="country-filter" id="schedule-country-filter" hidden>
+                <summary>Country</summary>
+                <div class="country-filter-menu" id="schedule-country-filter-menu"></div>
+              </details>
+            </div>
+            <div id="schedule-contacts-preview" class="preview">
+              <p class="help">No contacts on this list yet. Import skips addresses that were already sent.</p>
+            </div>
           </div>
         </div>
 
         <div id="pane-contacts" role="tabpanel" hidden>
           <div class="pane-intro">
             <h2 class="pane-title">Contacts</h2>
-            <p class="help">Gmails without their own list use this shared list. Filter by country to send only those clients. Import skips sent addresses.</p>
+            <p class="help">Gmails without their own list send from this shared list. Import skips addresses already sent.</p>
           </div>
           <div class="form-block">
-            <h3 class="block-label">Shared list</h3>
-            <div class="row-actions">
-              <button id="import-contacts" type="button">Import shared list</button>
-              <button id="export-contacts" type="button" class="secondary">Export shared list</button>
-              <button id="clear-contacts" type="button" class="linkish">Clear</button>
+            <div class="list-block-head">
+              <h3 class="block-label">Shared list</h3>
+              <div class="row-actions">
+                <button id="import-contacts" type="button">Import</button>
+                <button id="export-contacts" type="button" class="secondary">Export</button>
+                <button id="clear-contacts" type="button" class="linkish">Clear</button>
+              </div>
             </div>
-            <div id="shared-file-lists" class="shared-lists"></div>
             <div class="contact-toolbar">
               <input id="shared-contact-search" type="search" placeholder="Search shared contacts" aria-label="Search shared contacts">
               <details class="country-filter" id="shared-country-filter" hidden>
@@ -413,16 +369,18 @@
                 <div class="country-filter-menu" id="shared-country-filter-menu"></div>
               </details>
             </div>
-            <p id="client-summary" class="help">No client record yet.</p>
-            <div class="row-actions">
+            <div class="client-record-bar">
+              <p id="client-summary" class="help">No client record yet.</p>
               <button id="client-show" type="button" class="secondary">Show client record</button>
             </div>
+            <div id="shared-file-lists" class="shared-lists"></div>
             <div id="contacts-preview" class="preview">
               <p class="help">No shared contacts yet.</p>
             </div>
           </div>
-          <div class="form-block">
-            <h3 class="block-label">Message</h3>
+          <details class="more contacts-more">
+            <summary>Message</summary>
+            <div class="form-block contacts-more-body">
             <label class="field" for="email-language">Email language
               <select id="email-language">
                 <option value="en">English</option>
@@ -481,27 +439,27 @@
                 </div>
               </div>
             </div>
-          </div>
-          <div class="form-block">
-            <h3 class="block-label">Timing</h3>
+            </div>
+          </details>
+          <details class="more contacts-more">
+            <summary>Timing</summary>
+            <div class="form-block contacts-more-body">
+            <div class="split">
             <label class="field" for="interval-time">Seconds between emails from the same Gmail
               <span class="time-line">
                 <input id="interval-time" type="number" min="3" max="86400" value="600">
                 <span id="interval-time-hint" class="time-hint">10 min</span>
               </span>
             </label>
-            <p class="help">Wait after each email from the same Gmail. Other Gmails can still send.</p>
             <label class="field" for="between-accounts">Seconds between Gmail accounts
               <span class="time-line">
                 <input id="between-accounts" type="number" min="10" max="86400" value="10">
                 <span id="between-accounts-hint" class="time-hint">10 sec</span>
               </span>
             </label>
-            <p class="help">The next Gmail waits this long, give or take 5 seconds. The shortest choice is 10 seconds.</p>
-          </div>
-          <details class="more">
-            <summary>Lists, columns, and send times</summary>
-            <p class="help">CSV or Excel headers: First Name, Email, Company, Country. Shared clients are split across Gmails that have no own list. Max is today's send cap for that Gmail.</p>
+            </div>
+            <p class="help">Same Gmail waits after each email. The next Gmail waits the second gap, give or take 5 seconds.</p>
+            </div>
           </details>
         </div>
       </div>
@@ -598,7 +556,7 @@
   <div id="clients-modal" class="modal-backdrop" hidden>
     <div class="modal connections-modal" role="dialog" aria-modal="true" aria-labelledby="clients-title">
       <h2 id="clients-title">Client record</h2>
-      <p class="help">Each row is a person this app emailed. A bounced address is left off the next client send and the next follow-up. A reply is left off the next follow-up.</p>
+      <p class="help">Each row is a person this app emailed. The date is the day that client was sent. A bounced address is left off the next client send and the next follow-up. A reply is left off the next follow-up.</p>
       <div class="contact-toolbar">
         <details class="country-filter" id="clients-country-filter" hidden>
           <summary>Country</summary>

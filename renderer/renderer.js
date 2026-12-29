@@ -130,9 +130,10 @@ function applyCountryFilter(which) {
   }
 }
 
-function paintCountryFilter(which, rows) {
-  const root = document.getElementById(`${which}-country-filter`);
-  const menu = document.getElementById(`${which}-country-filter-menu`);
+function paintCountryFilter(which, rows, rootWhich) {
+  const rootKey = rootWhich || which;
+  const root = document.getElementById(`${rootKey}-country-filter`);
+  const menu = document.getElementById(`${rootKey}-country-filter-menu`);
   const summary = root?.querySelector("summary");
   if (!root || !menu || !summary) return;
   const labels = uniqueCountryLabels(rows);
@@ -413,14 +414,14 @@ function campaignStatusLine(campaign) {
   const sent = peerDelete
     ? `${campaign.sentTotal || 0} warm-up conversations deleted`
     : peer
-      ? `${campaign.sentTotal || 0} warm-up emails sent, ${campaign.replyTotal || 0} replies`
-      : followup
-        ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
-        : analyse
-          ? `${campaign.sentTotal || 0} sent emails opened, ${campaign.foundTotal || 0} delivery reports`
-          : warmup
-            ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
-            : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
+    ? `${campaign.sentTotal || 0} warm-up emails sent, ${campaign.replyTotal || 0} replies`
+    : followup
+      ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
+      : analyse
+        ? `${campaign.sentTotal || 0} sent emails opened, ${campaign.foundTotal || 0} delivery reports`
+        : warmup
+          ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
+          : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
   if (campaign.status === "scheduled") return { message: "Sending is scheduled.", type: "success" };
   if (campaign.status === "running" && campaign.phase === "waiting" && campaign.waitUntil) {
     return { message: `Next email ${new Date(campaign.waitUntil).toLocaleString()}.`, type: "success" };
@@ -569,7 +570,10 @@ function bindActivityResize() {
   const handle = document.getElementById("activity-resize");
   if (!handle) return;
   applyActivityHeight(storedActivityHeight(), false);
-  window.addEventListener("resize", () => applyActivityHeight(storedActivityHeight(), false));
+  window.addEventListener("resize", () => {
+    applyActivityHeight(storedActivityHeight(), false);
+    if (state.tab === "dashboard") paintDashboardChart();
+  });
   handle.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -630,9 +634,9 @@ function bindStaticEvents() {
   document.getElementById("import-contacts").addEventListener("click", importContacts);
   document.getElementById("export-contacts").addEventListener("click", exportContacts);
   document.getElementById("clear-contacts").addEventListener("click", clearContacts);
-  document.getElementById("schedule-import-contacts").addEventListener("click", () => importContacts("schedule"));
-  document.getElementById("schedule-export-contacts").addEventListener("click", () => exportContacts("schedule"));
-  document.getElementById("schedule-clear-contacts").addEventListener("click", () => clearContacts("schedule"));
+  document.getElementById("schedule-import-contacts").addEventListener("click", () => importContacts(scheduleSharedSource() === "schedule" ? "schedule" : "contacts"));
+  document.getElementById("schedule-export-contacts").addEventListener("click", () => exportContacts(scheduleSharedSource() === "schedule" ? "schedule" : "contacts"));
+  document.getElementById("schedule-clear-contacts").addEventListener("click", () => clearContacts(scheduleSharedSource() === "schedule" ? "schedule" : "contacts"));
   document.getElementById("schedule-contact-search").addEventListener("input", () => {
     renderScheduleShared();
     syncButtons();
@@ -720,9 +724,6 @@ function bindStaticEvents() {
   document.getElementById("peer-warmup-start").addEventListener("click", startPeerWarmup);
   document.getElementById("peer-delete-emails").addEventListener("click", deleteWarmupEmails);
   document.getElementById("followup-start").addEventListener("click", startFollowup);
-  document.getElementById("followup-sequence").addEventListener("click", startDueFollowups);
-  document.getElementById("warmup-plan-apply").addEventListener("click", applyWarmupPlan);
-  document.getElementById("warmup-plan-run").addEventListener("click", runWarmupPlan);
   document.getElementById("client-show").addEventListener("click", showClients);
   document.getElementById("clients-close").addEventListener("click", () => {
     document.getElementById("clients-modal").hidden = true;
@@ -830,12 +831,9 @@ function bindStaticEvents() {
   const warmupInterval = document.getElementById("warmup-interval");
   warmupInterval.addEventListener("input", refreshStartButton);
   warmupInterval.addEventListener("change", saveWarmupFromForm);
-  ["peer-interval", "peer-periods", "warmup-plan-start", "warmup-plan-step", "warmup-plan-cap"].forEach((id) => {
+  ["peer-interval", "peer-periods"].forEach((id) => {
     const field = document.getElementById(id);
-    field.addEventListener("input", () => {
-      paintWarmupPlan();
-      refreshStartButton();
-    });
+    field.addEventListener("input", refreshStartButton);
     field.addEventListener("change", savePeerWarmupFromForm);
   });
   const followupBody = document.getElementById("followup-body");
@@ -850,11 +848,6 @@ function bindStaticEvents() {
   const followupInterval = document.getElementById("followup-interval");
   followupInterval.addEventListener("input", refreshStartButton);
   followupInterval.addEventListener("change", saveFollowupFromForm);
-  ["followup-step1-days", "followup-step2-days", "followup-step1-body", "followup-step2-body"].forEach((id) => {
-    const field = document.getElementById(id);
-    field.addEventListener("input", refreshStartButton);
-    field.addEventListener("change", saveFollowupFromForm);
-  });
 }
 
 function readSettingsForm() {
@@ -901,16 +894,6 @@ function fillSettings() {
   setIfIdle("followup-from", followup.from || followup.date || "");
   setIfIdle("followup-to", followup.to || "");
   setIfIdle("followup-interval", String(followup.intervalSeconds ?? 600));
-  const steps = Array.isArray(followup.steps) ? followup.steps : [];
-  setIfIdle("followup-step1-days", String(steps[0]?.days ?? 3));
-  setIfIdle("followup-step1-body", steps[0]?.body || "");
-  setIfIdle("followup-step2-days", String(steps[1]?.days ?? 7));
-  setIfIdle("followup-step2-body", steps[1]?.body || "");
-  const plan = warmup.plan || {};
-  setIfIdle("warmup-plan-start", String(plan.startLimit ?? 5));
-  setIfIdle("warmup-plan-step", String(plan.dailyStep ?? 5));
-  setIfIdle("warmup-plan-cap", String(plan.cap ?? 20));
-  paintWarmupPlan();
   paintClientSummary();
   renderWarmupList();
   paintScheduleSource();
@@ -1201,7 +1184,6 @@ async function savePeerWarmupFromForm() {
       const result = await api.saveWarmup({
         peerIntervalSeconds: document.getElementById("peer-interval").value,
         peerPeriods: document.getElementById("peer-periods").value,
-        plan: warmupPlanFromForm(),
       });
       if (!result.ok) {
         showStatus(result.error, "error");
@@ -2037,7 +2019,7 @@ async function clearContacts(list) {
       state.scheduleContacts = [];
       state.scheduleContactLists = [];
     } else {
-      state.contacts = [];
+    state.contacts = [];
       state.contactLists = [];
     }
     renderContacts();
@@ -2078,7 +2060,7 @@ async function deleteSharedContact(email, list) {
     const drop = (rows) => (rows || []).filter((contact) => String(contact.email || "").trim().toLowerCase() !== address.toLowerCase());
     if (which === "schedule") state.scheduleContacts = drop(state.scheduleContacts);
     else state.contacts = drop(state.contacts);
-    renderContacts();
+  renderContacts();
     return;
   }
   const result = await api.deleteContact({ email: address, list: which });
@@ -2324,12 +2306,17 @@ function paintScheduleSource() {
   note.textContent = usingSchedule
     ? `Scheduling uses this list. ${count} ${noun}, from the front.`
     : `Scheduling uses the Contacts shared list. ${count} ${noun}, from the front.`;
+  const importButton = document.getElementById("schedule-import-contacts");
+  const exportButton = document.getElementById("schedule-export-contacts");
+  if (importButton) importButton.textContent = usingSchedule ? "Import schedule list" : "Import contacts list";
+  if (exportButton) exportButton.textContent = usingSchedule ? "Export schedule list" : "Export contacts list";
 }
 
 async function setScheduleSharedSource(source) {
   const next = source === "schedule" ? "schedule" : "contacts";
   state.settings.scheduleSharedSource = next;
   paintScheduleSource();
+  renderScheduleShared();
   refreshStartButton();
   if (!api) return;
   try {
@@ -2340,6 +2327,7 @@ async function setScheduleSharedSource(source) {
     showStatus(error.message || String(error), "error");
   }
   paintScheduleSource();
+  renderScheduleShared();
   refreshStartButton();
 }
 
@@ -2463,15 +2451,15 @@ function sharedSchedulePreview(selected, plans) {
   const when = scheduleStamp(shared.date, shared.time);
   const end = scheduleStamp(shared.endDate, shared.endTime);
   if (!shared.date || !shared.time || !shared.endDate || !shared.endTime) {
-    return "Set the start and end once. Every checked Gmail uses that window. Each email gets a random minute inside it, at least 10 minutes after the previous email from that Gmail.";
+    return "Set the start and end once. Every checked Gmail uses that window.";
   }
   if (end < when) return "The end is before the start.";
   if (when < Date.now() + 60 * 1000) return "That start is less than 1 minute from now. Gmail uses that account's timezone.";
   const count = selected.length;
   const firstName = selected[0].email || selected[0].envName || "First Gmail";
   const start = count === 1
-    ? `${firstName} uses ${scheduleClock(when)} to ${scheduleClock(end)}.`
-    : `${count} Gmails use ${scheduleClock(when)} to ${scheduleClock(end)}.`;
+    ? `${firstName} · ${scheduleClock(when)} to ${scheduleClock(end)}`
+    : `${count} Gmails · ${scheduleClock(when)} to ${scheduleClock(end)}`;
   let total = 0;
   let blocked = "";
   for (const account of selected) {
@@ -2483,8 +2471,7 @@ function sharedSchedulePreview(selected, plans) {
     }
   }
   const emails = total === 1 ? "1 email" : `${total} emails`;
-  const tail = ` ${emails} in total. Each email gets a random minute in that window, at least 10 minutes apart on one Gmail. Gmail uses that account's timezone.`;
-  return blocked ? `${start}${tail} ${blocked}` : `${start}${tail}`;
+  return blocked ? `${start} · ${emails}. ${blocked}` : `${start} · ${emails}`;
 }
 
 function paintScheduleRows() {
@@ -2744,8 +2731,8 @@ async function startPeerWarmup() {
 async function deleteWarmupEmails() {
   if (!api) {
     showStatus("Delete warm-up emails after you start the desktop app.", "error");
-    return;
-  }
+      return;
+    }
   const selected = collectAccounts().filter((account) => (
     account.selected
     && account.senderName.trim()
@@ -2756,8 +2743,8 @@ async function deleteWarmupEmails() {
     return;
   }
   if (!confirm(`Delete warm-up conversations that already have a reply (2 messages) from ${selected.length} selected Gmail account${selected.length === 1 ? "" : "s"}? Up to 10 threads are deleted at a time. This starts as its own job thread.`)) {
-    return;
-  }
+        return;
+      }
   state.busy = "peer-delete";
   syncButtons();
   try {
@@ -2795,6 +2782,11 @@ function followupFormPayload(extra = {}) {
 }
 
 function clearFollowupDates() {
+  const paneFrom = document.getElementById("followup-from");
+  const paneTo = document.getElementById("followup-to");
+  const paneHad = Boolean((paneFrom && paneFrom.value) || (paneTo && paneTo.value));
+  if (paneFrom) paneFrom.value = "";
+  if (paneTo) paneTo.value = "";
   let cleared = 0;
   document.querySelectorAll(".gmail-row").forEach((row) => {
     const from = row.querySelector(".followup-from");
@@ -2808,10 +2800,14 @@ function clearFollowupDates() {
     rememberRow(row);
   });
   document.querySelectorAll(".profile-node").forEach((node) => syncProfileFollowupDates(node));
+  if (paneHad) saveFollowupFromForm();
   refreshStartButton();
+  const any = paneHad || cleared;
   showStatus(
-    cleared ? `Cleared sent dates on ${cleared} Gmail${cleared === 1 ? "" : "s"}.` : "No sent dates to clear.",
-    cleared ? "success" : ""
+    any
+      ? (cleared ? `Cleared sent dates on ${cleared} Gmail${cleared === 1 ? "" : "s"}.` : "Cleared sent dates.")
+      : "No sent dates to clear.",
+    any ? "success" : ""
   );
 }
 
@@ -2819,60 +2815,15 @@ async function saveFollowupFromForm() {
   if (!api) return;
   clearTimeout(peerTimer);
   try {
-    const result = await api.saveFollowup(followupFormPayload({ steps: followupStepsFromForm() }));
+    const result = await api.saveFollowup(followupFormPayload());
     if (!result.ok) {
       showStatus(result.error, "error");
-      return;
-    }
+    return;
+  }
     if (result.followup) state.followup = result.followup;
   } catch (error) {
     showStatus(error.message || String(error), "error");
   }
-}
-
-function followupStepsFromForm() {
-  return [
-    {
-      days: document.getElementById("followup-step1-days").value,
-      body: document.getElementById("followup-step1-body").value,
-    },
-    {
-      days: document.getElementById("followup-step2-days").value,
-      body: document.getElementById("followup-step2-body").value,
-    },
-  ];
-}
-
-function warmupPlanFromForm() {
-  return {
-    startLimit: document.getElementById("warmup-plan-start").value,
-    dailyStep: document.getElementById("warmup-plan-step").value,
-    cap: document.getElementById("warmup-plan-cap").value,
-    startedAt: state.warmup?.plan?.startedAt || "",
-    lastRunDay: state.warmup?.plan?.lastRunDay || "",
-  };
-}
-
-function paintWarmupPlan() {
-  const node = document.getElementById("warmup-plan-today");
-  if (!node) return;
-  const plan = warmupPlanFromForm();
-  const start = Math.max(1, Number(plan.startLimit) || 5);
-  const step = Math.max(0, Number(plan.dailyStep) || 0);
-  const cap = Math.max(start, Number(plan.cap) || start);
-  const started = plan.startedAt;
-  let days = 0;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(started)) {
-    const [year, month, day] = started.split("-").map((part) => Number(part));
-    const from = Date.UTC(year, month - 1, day);
-    const now = new Date();
-    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    days = Math.max(0, Math.round((today - from) / 86400000));
-  }
-  const limit = Math.min(cap, start + days * step);
-  node.textContent = started
-    ? `Today's max is ${limit}. The plan started on ${started}.`
-    : `Today's max is ${limit}. It starts the first time you apply it.`;
 }
 
 function clientStatus(record) {
@@ -2881,6 +2832,12 @@ function clientStatus(record) {
   if (record.followups) return `Follow-up ${record.followups}`;
   if (record.sentAt) return "Sent";
   return "";
+}
+
+function clientSentDate(record) {
+  const stamp = Number(record?.sentAt) || 0;
+  if (!stamp) return "";
+  return new Date(stamp).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 function paintClientSummary() {
@@ -2914,13 +2871,13 @@ function renderClientTable() {
     return;
   }
   const grid = document.createElement("table");
-  grid.className = "record-table";
+  grid.className = "record-table client-records";
   const head = document.createElement("tr");
-  ["Client", "Gmail", "Country", "Status"].forEach((label) => head.append(el("th", "", label)));
+  ["Client", "Gmail", "Country", "Status", "Date"].forEach((label) => head.append(el("th", "", label)));
   grid.append(head);
   shown.slice(0, 200).forEach((record) => {
     const line = document.createElement("tr");
-    [record.email, record.gmail || "", record.country || "", clientStatus(record)].forEach((value) => {
+    [record.email, record.gmail || "", record.country || "", clientStatus(record), clientSentDate(record)].forEach((value) => {
       const cell = document.createElement("td");
       const text = contactFieldText(value);
       cell.textContent = text;
@@ -2935,88 +2892,6 @@ function renderClientTable() {
 function showClients() {
   renderClientTable();
   document.getElementById("clients-modal").hidden = false;
-}
-
-async function startDueFollowups() {
-  state.busy = "followup";
-  syncButtons();
-  try {
-    const result = await api.startDueFollowups({
-      ...followupFormPayload({ steps: followupStepsFromForm() }),
-      accounts: collectAccounts(),
-    });
-    if (result.followup) state.followup = result.followup;
-    fillSettings();
-    if (!result.ok) {
-      showStatus(result.error, "error");
-      return;
-    }
-    if (!result.due) {
-      showStatus(result.message || "No follow-up is due.", "success");
-      return;
-    }
-    rememberCampaigns(result.campaigns, result.campaign, "followup");
-    renderProgress();
-    applyCampaignToCards(campaignForTab() || state.campaign);
-    showStatus("Running due follow-ups.", "success");
-  } finally {
-    state.busy = "";
-    syncButtons();
-  }
-}
-
-async function applyWarmupPlan() {
-  state.busy = "warmup-plan";
-  syncButtons();
-  try {
-    const result = await api.applyWarmupPlan({
-      intervalSeconds: document.getElementById("peer-interval").value,
-      periods: document.getElementById("peer-periods").value,
-      plan: warmupPlanFromForm(),
-      accounts: collectAccounts(),
-    });
-    if (result.warmup) state.warmup = result.warmup;
-    if (result.prefs) state.prefs = result.prefs;
-    fillSettings();
-    renderProfiles();
-    if (!result.ok) {
-      showStatus(result.error, "error");
-      return;
-    }
-    showStatus(`Today's max is ${result.limit}.`, "success");
-  } finally {
-    state.busy = "";
-    syncButtons();
-  }
-}
-
-async function runWarmupPlan() {
-  state.busy = "peer";
-  syncButtons();
-  try {
-    const result = await api.runWarmupPlan({
-      intervalSeconds: document.getElementById("peer-interval").value,
-      periods: document.getElementById("peer-periods").value,
-      plan: warmupPlanFromForm(),
-      ...customTemplatePayload(),
-      accounts: collectAccounts(),
-    });
-    if (result.warmup) state.warmup = result.warmup;
-    fillSettings();
-    if (!result.ok) {
-      showStatus(result.error, "error");
-      return;
-    }
-    if (Array.isArray(result.gmailConnections)) state.connections = result.gmailConnections;
-    paintPeerConnections();
-    rememberCampaigns(result.campaigns, result.campaign, "peer");
-    renderProgress();
-    applyCampaignToCards(campaignForTab() || state.campaign);
-    showStatus("Today's Gmail warm-up is running.", "success");
-  } finally {
-    state.busy = "";
-    syncButtons();
-  }
 }
 
 async function startFollowup() {
@@ -3305,10 +3180,14 @@ function paintContactPreview(preview, rows, shown, noun, onDelete) {
 
 function renderScheduleShared() {
   paintScheduleSource();
+  const usingSchedule = scheduleSharedSource() === "schedule";
+  const listKey = usingSchedule ? "schedule" : "contacts";
   const box = document.getElementById("schedule-file-lists");
   if (box) {
     box.replaceChildren();
-    const lists = Array.isArray(state.scheduleContactLists) ? state.scheduleContactLists : [];
+    const lists = usingSchedule
+      ? (Array.isArray(state.scheduleContactLists) ? state.scheduleContactLists : [])
+      : (Array.isArray(state.contactLists) ? state.contactLists : []);
     if (!lists.length) box.hidden = true;
     else {
       box.hidden = false;
@@ -3317,7 +3196,7 @@ function renderScheduleShared() {
         const noun = list.count === 1 ? "contact" : "contacts";
         row.append(el("span", "", `${list.name} — ${list.count} ${noun}`));
         const remove = button("linkish delete-shared-file", "Remove from list");
-        remove.addEventListener("click", () => deleteSharedFile(list.id, list.name || "Schedule list", list.count, "schedule"));
+        remove.addEventListener("click", () => deleteSharedFile(list.id, list.name || (usingSchedule ? "Schedule list" : "Contacts list"), list.count, listKey));
         row.append(remove);
         box.append(row);
       });
@@ -3327,23 +3206,26 @@ function renderScheduleShared() {
   if (!preview) return;
   preview.replaceChildren();
   const query = String(document.getElementById("schedule-contact-search")?.value || "").trim().toLowerCase();
-  const rows = Array.isArray(state.scheduleContacts) ? state.scheduleContacts : [];
-  paintCountryFilter("schedule", rows);
+  const rows = scheduleSharedContacts();
+  const countryWhich = usingSchedule ? "schedule" : "shared";
+  paintCountryFilter(countryWhich, rows, "schedule");
   const shown = rows.filter((contact) => {
-    if (!contactMatchesCountry(contact, "schedule")) return false;
+    if (!contactMatchesCountry(contact, countryWhich)) return false;
     if (!query) return true;
     return `${contact.name || ""} ${contact.email || ""} ${contact.company || ""} ${contact.country || ""}`.toLowerCase().includes(query);
   });
   if (!rows.length) {
-    preview.append(el("p", "help", "No schedule contacts yet."));
+    preview.append(el("p", "help", usingSchedule
+      ? "No schedule contacts yet. Import skips addresses that were already sent."
+      : "No contacts on the Contacts list yet. Import skips addresses that were already sent."));
     return;
   }
   if (!shown.length) {
-    preview.append(el("p", "help", "No schedule contacts match that search."));
+    preview.append(el("p", "help", "No contacts on this list match that search."));
     return;
   }
-  const noun = rows.length === 1 ? "schedule contact" : "schedule contacts";
-  paintContactPreview(preview, rows, shown, noun, (email) => deleteSharedContact(email, "schedule"));
+  const noun = rows.length === 1 ? "contact" : "contacts";
+  paintContactPreview(preview, rows, shown, noun, (email) => deleteSharedContact(email, listKey));
 }
 
 function renderContacts() {
@@ -4798,8 +4680,7 @@ function todayContactSendTotal() {
   for (const days of Object.values(log)) {
     total += Math.max(0, Number(days?.[day]) || 0);
   }
-  if (total) return total;
-  return collectAccounts().reduce((sum, account) => sum + todaySentCount(account.key), 0);
+  return total;
 }
 
 function dashboardClientCounts() {
@@ -4895,14 +4776,14 @@ function todayWarmupSendTotal() {
   return Math.max(0, Number(warmupDayTotals()[localDayKey()]) || 0);
 }
 
-function dashboardTable(headers, rows, emptyText) {
+function dashboardTable(headers, rows, emptyText, extraClass) {
   const wrap = el("div", "");
   if (!rows.length) {
     wrap.append(el("p", "help", emptyText));
     return wrap;
   }
   const grid = document.createElement("table");
-  grid.className = "record-table";
+  grid.className = extraClass ? `record-table ${extraClass}` : "record-table";
   const head = document.createElement("tr");
   headers.forEach((label) => head.append(el("th", "", label)));
   grid.append(head);
@@ -4977,7 +4858,7 @@ function dashboardRecordRows() {
       record.gmail || "",
       record.country || "",
       clientStatus(record),
-      record.sentAt ? new Date(record.sentAt).toLocaleString() : "",
+      clientSentDate(record),
     ]);
 }
 
@@ -4985,7 +4866,7 @@ function dashboardListCopy(id) {
   if (id === "contacts") return { title: "Client sends today", note: "Emails sent today, grouped by Gmail." };
   if (id === "followup") return { title: "Follow-up sends today", note: "Follow-up emails sent today, with the follow-up date used for each Gmail." };
   if (id === "warmup") return { title: "Warm-up today", note: "Warm-up emails and replies recorded today, grouped by Gmail." };
-  return { title: "Client records", note: "Every person this app emailed." };
+  return { title: "Client records", note: "Every person this app emailed, and the date that client was sent." };
 }
 
 function paintDashboardList() {
@@ -5015,9 +4896,10 @@ function paintDashboardList() {
     body.append(dashboardTable(["Gmail", "Sent", "Replies"], dashboardWarmupRows(), "No warm-up sends today."));
   } else {
     body.append(dashboardTable(
-      ["Client", "Gmail", "Country", "Status", "Sent"],
+      ["Client", "Gmail", "Country", "Status", "Date"],
       dashboardRecordRows(),
       "No client record yet.",
+      "client-records",
     ));
   }
   modal.hidden = false;
@@ -5089,11 +4971,15 @@ function dashboardChartBuckets(range) {
   for (let index = size - 1; index >= 0; index -= 1) {
     const date = shiftDate(end, -index);
     const monthStart = index === size - 1 || date.getDate() === 1;
+    const weekday = date.toLocaleDateString(undefined, { weekday: "short" });
+    const dayLabel = date.toLocaleDateString(undefined, monthStart
+      ? { month: "short", day: "numeric" }
+      : { day: "numeric" });
     buckets.push({
       key: localDayKey(date),
-      label: date.toLocaleDateString(undefined, monthStart
-        ? { month: "short", day: "numeric" }
-        : { day: "numeric" }),
+      label: `${weekday} ${dayLabel}`,
+      lines: [weekday, dayLabel],
+      weekend: date.getDay() === 0 || date.getDay() === 6,
       title: date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" }),
     });
   }
@@ -5147,6 +5033,15 @@ function niceChartPeak(value) {
   return nice * mag;
 }
 
+function formatChartTick(value) {
+  const amount = Math.max(0, Math.round(Number(value) || 0));
+  if (amount >= 1000) {
+    const compact = amount / 1000;
+    return `${compact >= 10 ? Math.round(compact) : compact.toFixed(compact % 1 ? 1 : 0)}k`;
+  }
+  return String(amount);
+}
+
 function paintDashboardLegend(clientTotal, followTotal, warmTotal) {
   const box = document.getElementById("dashboard-chart-legend");
   if (!box) return;
@@ -5192,16 +5087,22 @@ function paintDashboardChart() {
   if (later) later.disabled = dashboardChartShift <= 0;
   plot.replaceChildren();
   if (!rawPeak) {
-    plot.append(el("p", "dashboard-chart-empty", "No sends in this range. Use Earlier to see past days."));
+    const empty = el("div", "dashboard-chart-empty");
+    empty.append(el("strong", "", "No sends in this range"));
+    empty.append(el("span", "", "Use Earlier to look at past days."));
+    plot.append(empty);
     return;
   }
   const peak = niceChartPeak(rawPeak);
-  const width = 800;
-  const height = 280;
-  const left = 44;
-  const right = 12;
-  const top = 18;
-  const bottom = dashboardChartRange === "week" ? 52 : 42;
+  const box = plot.getBoundingClientRect();
+  const width = 920;
+  const height = box.width > 40 && box.height > 40
+    ? Math.max(240, Math.round(width * box.height / box.width))
+    : 280;
+  const left = 48;
+  const right = 16;
+  const top = 22;
+  const bottom = dashboardChartRange === "month" ? 46 : 68;
   const plotW = width - left - right;
   const plotH = height - top - bottom;
   const svg = svgNode("svg", {
@@ -5209,55 +5110,98 @@ function paintDashboardChart() {
     role: "img",
     "aria-label": "Sends by Client, Follow-up, and Warm-up",
   });
+  const defs = svgNode("defs");
+  const gradients = [
+    ["client", "#1d7a73", "#0f5c57"],
+    ["followup", "#5b8cff", "#2f6fed"],
+    ["warmup", "#f0b24a", "#d48b1a"],
+  ];
+  for (const [id, topColor, bottomColor] of gradients) {
+    const grad = svgNode("linearGradient", { id: `chart-${id}`, x1: "0", y1: "0", x2: "0", y2: "1" });
+    grad.append(svgNode("stop", { offset: "0%", "stop-color": topColor }));
+    grad.append(svgNode("stop", { offset: "100%", "stop-color": bottomColor }));
+    defs.append(grad);
+  }
+  svg.append(defs);
+  svg.append(svgNode("rect", {
+    x: left,
+    y: top,
+    width: plotW,
+    height: plotH,
+    rx: 12,
+    fill: "#f7faf9",
+  }));
   const ticks = 4;
   for (let index = 0; index <= ticks; index += 1) {
     const value = peak * (1 - index / ticks);
     const y = top + (plotH * index) / ticks;
-    const line = svgNode("line", {
-      x1: left,
-      x2: left + plotW,
+    svg.append(svgNode("line", {
+      x1: left + 8,
+      x2: left + plotW - 8,
       y1: y,
       y2: y,
-      stroke: index === ticks ? "#d5dde5" : "#e8eef3",
+      stroke: index === ticks ? "#d7e3df" : "#e6eeeb",
       "stroke-width": 1,
-    });
-    svg.append(line);
+      "stroke-dasharray": index === ticks ? "" : "4 6",
+    }));
     const label = svgNode("text", {
       x: left - 8,
       y: y + 4,
       "text-anchor": "end",
-      fill: "#5b6670",
+      fill: "#6b7780",
       "font-size": "11",
       "font-family": "Segoe UI, sans-serif",
     });
-    label.textContent = String(Math.round(value));
+    label.textContent = formatChartTick(value);
     svg.append(label);
   }
   const count = buckets.length;
   const groupW = plotW / count;
-  const barW = Math.min(18, Math.max(8, groupW / 5.2));
-  const gap = 4;
+  const barW = Math.min(16, Math.max(7, groupW / 5.4));
+  const gap = 3.5;
   const groupSpan = barW * 3 + gap * 2;
-  const colors = { client: "#0f5c57", followup: "#2f6fed", warmup: "#d48b1a" };
+  const todayKey = localDayKey();
   const series = [
-    ["client", client, "Client sends", colors.client],
-    ["followup", followup, "Follow-up", colors.followup],
-    ["warmup", warmup, "Warm-up", colors.warmup],
+    ["client", client, "Client sends", "url(#chart-client)"],
+    ["followup", followup, "Follow-up", "url(#chart-followup)"],
+    ["warmup", warmup, "Warm-up", "url(#chart-warmup)"],
   ];
   buckets.forEach((bucket, index) => {
     const gx = left + index * groupW + (groupW - groupSpan) / 2;
-    series.forEach(([key, totals, label, color], seriesIndex) => {
+    const isToday = dashboardChartRange === "day" && bucket.key === todayKey;
+    if (isToday) {
+      svg.append(svgNode("rect", {
+        x: left + index * groupW + 3,
+        y: top + 6,
+        width: Math.max(8, groupW - 6),
+        height: plotH - 8,
+        rx: 10,
+        fill: "rgba(15, 92, 87, 0.08)",
+      }));
+    }
+    series.forEach(([key, totals, label, fill], seriesIndex) => {
       const value = totals[bucket.key] || 0;
-      const barH = value ? Math.max(3, (value / peak) * plotH) : 0;
+      const barH = value ? Math.max(4, (value / peak) * (plotH - 10)) : 0;
       const x = gx + seriesIndex * (barW + gap);
-      const y = top + plotH - barH;
+      const y = top + plotH - barH - 4;
+      if (!barH) {
+        svg.append(svgNode("rect", {
+          x,
+          y: top + plotH - 7,
+          width: barW,
+          height: 3,
+          rx: 1.5,
+          fill: "#d5e0dc",
+        }));
+        return;
+      }
       const rect = svgNode("rect", {
         x,
         y,
         width: barW,
         height: barH,
-        rx: 3,
-        fill: color,
+        rx: Math.min(6, barW / 2),
+        fill,
       });
       const tip = svgNode("title");
       tip.textContent = `${bucket.title || bucket.label} · ${label}: ${value}`;
@@ -5269,10 +5213,11 @@ function paintDashboardChart() {
     lines.forEach((line, lineIndex) => {
       const text = svgNode("text", {
         x: axisX,
-        y: height - 16 - (lines.length - 1 - lineIndex) * 13,
+        y: height - 16 - (lines.length - 1 - lineIndex) * 15,
         "text-anchor": "middle",
-        fill: "#5b6670",
+        fill: bucket.weekend ? "#c62828" : isToday ? "#0f5c57" : "#5b6670",
         "font-size": "11",
+        "font-weight": isToday || bucket.weekend ? "700" : "500",
         "font-family": "Segoe UI, sans-serif",
       });
       text.textContent = line;
@@ -5280,17 +5225,29 @@ function paintDashboardChart() {
     });
   });
   plot.append(svg);
+  if (plot.dataset.sized === "1") return;
+  requestAnimationFrame(() => {
+    if (state.tab !== "dashboard") return;
+    const next = plot.getBoundingClientRect();
+    if (Math.abs(next.height - box.height) > 8 || Math.abs(next.width - box.width) > 8) {
+      plot.dataset.sized = "1";
+      paintDashboardChart();
+      delete plot.dataset.sized;
+    }
+  });
 }
 
-function dashboardStat(id, label, value) {
+function dashboardStat(id, label, value, hint) {
   const card = document.createElement("button");
   card.type = "button";
-  card.className = `dashboard-stat${dashboardOpen === id ? " is-open" : ""}`;
+  card.className = `dashboard-stat is-${id}${dashboardOpen === id ? " is-open" : ""}`;
   card.dataset.open = id;
+  card.setAttribute("aria-label", `${label}: ${value}. Open list.`);
   card.append(el("span", "dashboard-stat-label", label));
   const amount = el("span", "dashboard-stat-value", value);
   amount.title = String(value);
   card.append(amount);
+  card.append(el("span", "dashboard-stat-hint", hint || "Open list"));
   card.addEventListener("click", () => openDashboardList(id));
   return card;
 }
@@ -5301,11 +5258,25 @@ function renderDashboard() {
   const jobsBox = document.getElementById("dashboard-jobs");
   if (!stats || !jobsBox) return;
   const clients = dashboardClientCounts();
+  const todayNode = document.getElementById("dashboard-today");
+  if (todayNode) {
+    todayNode.textContent = `${new Date().toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    })}. Click a number to open its list.`;
+  }
   stats.replaceChildren(
     dashboardStat("contacts", "Client sends today", String(todayContactSendTotal())),
     dashboardStat("followup", "Follow-up sends today", String(todayFollowupSendTotal())),
     dashboardStat("warmup", "Warm-up today", String(todayWarmupSendTotal())),
-    dashboardStat("records", "Client records", String(clients.records)),
+    dashboardStat(
+      "records",
+      "Client records",
+      String(clients.records),
+      clients.records ? `${clients.bounced} bounced · ${clients.replied} replied` : "Open list",
+    ),
   );
   paintDashboardList();
   paintDashboardChart();
@@ -5314,19 +5285,24 @@ function renderDashboard() {
   ));
   jobsBox.replaceChildren();
   if (!live.length) {
-    jobsBox.append(el("p", "help", "No live job."));
+    const empty = el("div", "dashboard-live-empty");
+    empty.append(el("strong", "", "Nothing is running"));
+    empty.append(el("span", "", "Start a job from Business, Gmail, Follow-up, Contacts, or Schedule."));
+    jobsBox.append(empty);
   } else {
     live.forEach((campaign) => {
+      const mode = jobVisualState(campaign);
       const row = el("div", "dashboard-job");
+      row.dataset.state = mode;
       const copy = el("div", "dashboard-job-copy");
-      copy.append(el("strong", "", `${dashboardKindLabel(campaign.kind)} · ${jobStateLabel(jobVisualState(campaign))}`));
-      copy.append(el("span", "", jobCardDetail(campaign, "")));
+      copy.append(el("span", `dashboard-job-state is-${mode}`, jobStateLabel(mode)));
+      copy.append(el("strong", "", dashboardKindLabel(campaign.kind)));
+      copy.append(el("span", "dashboard-job-detail", jobCardDetail(campaign, "")));
       const actions = el("div", "dashboard-job-actions");
       const canResume = isPausedStatus(campaign.status);
       const canStop = isActiveStatus(campaign.status) || isPausedStatus(campaign.status);
       const resume = button("", "Resume");
-      resume.disabled = !canResume;
-      resume.title = canResume ? "Resume this job" : "Resume is available when the job is paused";
+      resume.title = "Resume this job";
       resume.addEventListener("click", () => resumeCampaign(campaign.id));
       const stop = button("secondary", "Stop");
       stop.disabled = !canStop;
@@ -5335,7 +5311,8 @@ function renderDashboard() {
       const remove = button("secondary", "Remove");
       remove.title = "Stop this job if needed and take it off the dashboard";
       remove.addEventListener("click", () => removeCampaign(campaign.id));
-      actions.append(stop, remove, resume);
+      if (canResume) actions.append(resume, stop, remove);
+      else actions.append(stop, remove);
       row.append(copy, actions);
       jobsBox.append(row);
     });
@@ -5641,21 +5618,21 @@ function progressSummary(campaign) {
   const sent = peerDelete
     ? `${campaign.sentTotal || 0} warm-up conversations deleted`
     : peer
-      ? `${campaign.sentTotal || 0} warm-up emails sent`
-      : followup
-        ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
-        : analyse
-          ? `${campaign.sentTotal || 0} sent emails opened`
-          : warmup
-            ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
-            : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
+    ? `${campaign.sentTotal || 0} warm-up emails sent`
+    : followup
+      ? `${campaign.sentTotal || 0} of ${campaign.total || 0} follow-up emails sent`
+      : analyse
+        ? `${campaign.sentTotal || 0} sent emails opened`
+        : warmup
+          ? `${campaign.sentTotal || 0} of ${campaign.total || 0} warm-up emails sent`
+          : `${campaign.sentTotal || 0} of ${campaign.total || 0} sent`;
   const extra = peer
     ? `${campaign.replyTotal || 0} replies`
     : peerDelete
       ? `${campaign.foundTotal || 0} found`
-      : analyse
-        ? `${campaign.foundTotal || 0} delivery reports`
-        : "";
+    : analyse
+      ? `${campaign.foundTotal || 0} delivery reports`
+      : "";
   const toLine = campaign.currentRecipient ? `To ${campaign.currentRecipient}` : "";
   const join = (...parts) => parts.map((part) => String(part || "").trim()).filter(Boolean).join(" · ");
   const pair = (title, detail) => ({ title, lines: detail ? [detail] : [] });
@@ -6121,6 +6098,8 @@ function showTab(name) {
     document.getElementById(`pane-${tab}`).hidden = state.tab !== tab;
     document.getElementById(`tab-${tab}`).setAttribute("aria-selected", state.tab === tab ? "true" : "false");
   }
+  const panelBody = document.querySelector(".job-panel .panel-body");
+  if (panelBody) panelBody.scrollTop = 0;
   renderProfiles();
   applyCampaignToCards(campaignForTab());
   renderDashboard();
@@ -6179,16 +6158,16 @@ function syncButtons() {
   const jobName = kind === "peer-delete"
     ? "delete"
     : kind === "followup"
-      ? "follow-up"
-      : kind === "analyse"
-        ? "analyse"
+    ? "follow-up"
+    : kind === "analyse"
+      ? "analyse"
         : kind === "schedule"
           ? "scheduling"
-        : kind === "peer-warmup"
-          ? "Gmail warm-up"
-          : kind === "warmup"
-            ? "business warm-up"
-            : "sending";
+      : kind === "peer-warmup"
+        ? "Gmail warm-up"
+        : kind === "warmup"
+          ? "business warm-up"
+          : "sending";
   const pauseButton = document.getElementById("pause");
   const stopButton = document.getElementById("stop");
   const resumeButton = document.getElementById("resume");
@@ -6232,7 +6211,7 @@ function syncButtons() {
   ["warmup-interval", "warmup-email", "warmup-company", "warmup-client"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
-  ["peer-interval", "peer-periods", "warmup-plan-start", "warmup-plan-step", "warmup-plan-cap", "use-custom-warmup-index", "warmup-index"].forEach((id) => {
+  ["peer-interval", "peer-periods", "use-custom-warmup-index", "warmup-index"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
   ["custom-reply-input", "custom-reply-add", "custom-reply-import", "custom-reply-sample"].forEach((id) => {
@@ -6241,7 +6220,7 @@ function syncButtons() {
   document.querySelectorAll("[data-reply-index], [data-followup-index]").forEach((node) => {
     node.disabled = templatesLocked;
   });
-  ["followup-interval", "followup-body", "followup-from", "followup-to", "followup-step1-days", "followup-step2-days", "followup-step1-body", "followup-step2-body"].forEach((id) => {
+  ["followup-interval", "followup-body", "followup-from", "followup-to"].forEach((id) => {
     document.getElementById(id).disabled = noApi || locked;
   });
   document.getElementById("followup-clear-dates").disabled = noApi || locked || tabJobBusy();
@@ -6369,8 +6348,8 @@ function paintActionNote(selected) {
   if (!note) return;
   if (state.tab === "dashboard") {
     note.textContent = "Dashboard does not send. Open Contacts or Schedule to start.";
-    return;
-  }
+      return;
+    }
   const count = selected.length;
   const gmails = count === 1 ? "1 Gmail" : `${count} Gmails`;
   if (state.tab === "followup") {
@@ -6518,8 +6497,8 @@ function refreshStartButton() {
     const ownTo = String(account.followupTo || "").trim();
     const ownReady = Boolean(ownFrom || ownTo) && followupRangeReady(ownFrom, ownTo);
     return account.senderName.trim()
-      && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
-      && account.limit >= 1
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
+    && account.limit >= 1
       && (ownReady || (!ownFrom && !ownTo && followupDateOk));
   });
   const followupReady = followupIdle
@@ -6529,12 +6508,6 @@ function refreshStartButton() {
     && followupInterval >= 10
     && followupInterval <= 86400;
   document.getElementById("followup-start").disabled = !followupReady;
-  const sequenceAccounts = selected.filter((account) => (
-    account.senderName.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email)
-  ));
-  document.getElementById("followup-sequence").disabled = !(followupIdle && sequenceAccounts.length > 0 && followupTextReady && followupInterval >= 10 && followupInterval <= 86400);
-  document.getElementById("warmup-plan-apply").disabled = !(peerIdle && peerAccounts.length >= 1);
-  document.getElementById("warmup-plan-run").disabled = !peerReady;
   paintActionNote(selected);
   paintPeerConnections();
 }

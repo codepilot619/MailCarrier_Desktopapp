@@ -7,8 +7,6 @@ const {
   rememberFollowup,
   rememberReply,
   rememberSend,
-  sequenceAccounts,
-  todayWarmupLimit,
   withoutLeftOff,
   withoutSent,
 } = require("../lib/clients");
@@ -26,6 +24,7 @@ test("a client record keeps the send, the follow-up, the reply, and the bounce",
   assert.equal(book["ann@client.com"].name, "Ann");
   assert.equal(book["ann@client.com"].gmail, "ada@gmail.com");
   assert.equal(book["ann@client.com"].country, "UK");
+  assert.equal(book["ann@client.com"].sentAt, 1_000);
   assert.equal(book["ann@client.com"].followups, 1);
   assert.equal(book["ann@client.com"].repliedAt, 3_000);
   book = rememberBounce(book, { email: "ann@client.com", type: "address", label: "Address not found" }, 4_000);
@@ -79,27 +78,8 @@ test("the follow-up sequence is due from the sending Gmail after its days", () =
   assert.equal(due.length, 1);
   assert.equal(due[0].step, 1);
   assert.equal(due[0].body, "First");
-  const accounts = sequenceAccounts([
-    { email: "ada@gmail.com", senderName: "Ada", limit: 20, envId: "1" },
-    { email: "bea@gmail.com", senderName: "Bea", limit: 20, envId: "2" },
-  ], book, steps, sentAt + 3 * 86400000);
-  assert.equal(accounts.length, 1);
-  assert.equal(accounts[0].email, "ada@gmail.com");
-  assert.equal(accounts[0].followupQuery, "in:sent (to:ann@client.com)");
-  assert.equal(accounts[0].followupBody, "First");
-  const capped = sequenceAccounts([
-    { email: "ada@gmail.com", senderName: "Ada", limit: 20, limitByTab: { contacts: 20, followup: 1 }, envId: "1" },
-  ], book, steps, sentAt + 3 * 86400000);
-  assert.equal(capped[0].limit, 1);
   book = rememberFollowup(book, { email: "ann@client.com", gmail: "ada@gmail.com" }, sentAt + 3 * 86400000);
   const second = dueSequence(book, steps, sentAt + 7 * 86400000);
   assert.equal(second[0].step, 2);
   assert.equal(second[0].body, "Second");
-});
-
-test("the warm-up max rises each day and stops at the cap", () => {
-  const plan = { startLimit: 5, dailyStep: 5, cap: 12, startedAt: "2026-11-01" };
-  assert.equal(todayWarmupLimit(plan, Date.parse("2026-11-01T12:00:00")), 5);
-  assert.equal(todayWarmupLimit(plan, Date.parse("2026-11-02T12:00:00")), 10);
-  assert.equal(todayWarmupLimit(plan, Date.parse("2026-11-04T12:00:00")), 12);
 });
